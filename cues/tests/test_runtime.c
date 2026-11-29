@@ -671,29 +671,47 @@ static void confirmation_after_reload(void)
         release(c);
     }
 }
+static void expect_cue_position(double actual, double expected, unsigned rate)
+{
+    int order = compare_timestamps(actual, expected, 1, rate, 1);
+    assert(order != AZ_TIME_INVALID && order == AZ_TIME_EQUAL);
+}
+
 static void batch_submission(void)
 {
-    struct deck_state *d = &decks[0];
+    const int deck = 1;
+    struct deck_state *d = &decks[deck];
     library_commands.cue_batch_submit_async = submit_batch;
     *d = (struct deck_state){
         .epoch = 50, .native_load = 51, .plan_epoch = 50, .plan_config = config_revision,
         .plan_ready = 1, .plan = {.count = 2, .skipped = 1, .points = {
-            {.classification = AZ_CUE_HOT, .type = AZ_CUE_POINT, .slot = 1, .start_s = 2, .comment = "Start"},
-            {.classification = AZ_CUE_MEMORY, .type = AZ_CUE_LOOP, .start_s = 4, .end_s = 6}
+            {.classification = AZ_CUE_HOT, .type = AZ_CUE_POINT, .slot = 3,
+             .start_s = 2.25, .rgb = 0x22aa44, .comment = "Start"},
+            {.classification = AZ_CUE_MEMORY, .type = AZ_CUE_LOOP,
+             .start_s = 4.5, .end_s = 6.75, .comment = "Loop"}
         }}
     };
     az_native_cue_snapshot existing = {.revision = 10, .source_rate_hz = 48000};
     int before = submissions;
     batch_rc = AZ_BUSY;
-    apply_plan(0, now_ns(), &existing);
+    apply_plan(deck, now_ns(), &existing);
     assert(!d->pending && batch_attempts == 1 && submissions == before);
     batch_rc = AZ_OK;
-    apply_plan(0, now_ns(), &existing);
+    apply_plan(deck, now_ns(), &existing);
     assert(d->pending && batch_attempts == 2 && submissions == before);
-    assert(submitted_batch.count == 2 && submitted_batch.mode == AZ_CUE_BATCH_IF_EMPTY);
+    assert(submitted_batch.deck == (unsigned)deck && submitted_batch.count == 2 &&
+           submitted_batch.mode == AZ_CUE_BATCH_IF_EMPTY);
     assert(submitted_batch.expected_load_generation == 51 && submitted_batch.expected_revision == 10);
-    assert(submitted_batch.entries[0].slot == 1 && !strcmp(submitted_batch.entries[0].comment, "Start"));
-    assert(submitted_batch.entries[1].type == AZ_CUE_LOOP);
+    const az_cue_batch_entry *hot = &submitted_batch.entries[0];
+    assert(hot->classification == AZ_CUE_HOT && hot->type == AZ_CUE_POINT);
+    assert(hot->slot == 3 && hot->rgb == 0x22aa44 && !strcmp(hot->comment, "Start"));
+    expect_cue_position(hot->position_s, 2.25, existing.source_rate_hz);
+    expect_cue_position(hot->end_s, 0, existing.source_rate_hz);
+    const az_cue_batch_entry *loop = &submitted_batch.entries[1];
+    assert(loop->classification == AZ_CUE_MEMORY && loop->type == AZ_CUE_LOOP);
+    assert(!loop->slot && !loop->rgb && !strcmp(loop->comment, "Loop"));
+    expect_cue_position(loop->position_s, 4.5, existing.source_rate_hz);
+    expect_cue_position(loop->end_s, 6.75, existing.source_rate_hz);
     az_command_completion done = {
         .size = sizeof done, .version = AZ_DATA_VERSION, .kind = AZ_COMMAND_COMPLETION_TERMINAL, .settled = 1,
         .result = {.size = sizeof done.result, .version = AZ_DATA_VERSION, .outcome = AZ_COMMAND_APPLIED,
@@ -704,7 +722,7 @@ static void batch_submission(void)
     assert(!d->pending && !d->plan_ready && d->saved == 2 && strstr(shown, "saved 2, skipped 1"));
     d->plan_ready = d->plan_manual = d->confirmed = 1;
     batch_rc = AZ_UNSUPPORTED;
-    apply_plan(0, now_ns(), &existing);
+    apply_plan(deck, now_ns(), &existing);
     assert(batch_attempts == 3 && submissions == before + 1);
     assert(submitted_batch.mode == AZ_CUE_BATCH_REPLACE && !d->batch_pending);
 }

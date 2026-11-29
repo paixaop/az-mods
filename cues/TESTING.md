@@ -1,11 +1,12 @@
 # Cues testing
 
-Run these checks from the Cues directory.
+Run these checks from the Cues directory with the fork SDK at `../../az-mods-sdk`.
 
 ```sh
 make unit
 make test
 ../../az-mods-sdk/tools/azmod-pack build .
+../../az-mods-sdk/tools/azmod-pack package .
 ```
 
 `make unit` exercises the production planner, public SDK consumer, configuration
@@ -19,9 +20,11 @@ and applying a new draft while a save is pending.
 
 `make test` runs the SDK lifecycle harness in plain, ASan/UBSan and TSan modes.
 The host harness supplies controlled SDK responses. Use the Linux harness for
-the no-I/O and no-allocation checks. The packager builds and validates the ARM64
-library. The local settings and deck render tools exercise production drawing
-on a test canvas.
+the no-I/O and no-allocation checks. The packager validates the ARM64 library and
+writes `dist/cues-<version>.azmod`. `python3 tools/preview_settings.py` renders
+the production settings page into `out/previews/`. It requires Pillow and
+either Menlo or DejaVu Sans Mono. `make out/render_deck` builds the separate
+waveform renderer.
 
 ## Firmware acceptance
 

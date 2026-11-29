@@ -1,14 +1,13 @@
 # Anchor
 
-Anchor times a transition so the incoming track's selected point reaches a chosen phrase boundary or
-cue in the outgoing track. It shows a large instruction for the physical PLAY or loop EXIT
-button. Anchor is a read-only guide and requires AZ-MODS 1.2.8 or newer.
+Anchor shows when to press PLAY or loop EXIT so a point in the incoming track
+lines up with a phrase, cue or grid boundary in the outgoing track. Anchor is a
+read-only guide and requires AZ-MODS 1.2.8 or newer.
 
 ## Choose your display
 
-Open **Community Mods > Installed > Anchor > Settings**, or **Anchor settings** in the Mod Menu.
-The editor slides open across the full content area. BACK returns to the same menu selection.
-Change **Display** to one of:
+Open **Mod Menu > Community Mods > Installed > Anchor > Settings**, or select
+**Anchor settings** in the Mod Menu. Choose a **Display**.
 
 | Display | Placement | What you see |
 |---|---|---|
@@ -16,19 +15,14 @@ Change **Display** to one of:
 | **Card** (default) | Below the scrolling waveforms | Large action, deck number, and a quiet target line |
 | **Sidebar** | Over Beat FX, flush with the right edge | A large countdown, loop status and vertical target picker |
 
-Anchor settings uses **Quick controls**: visual placement buttons and a labeled sample
-preview above separate **Outgoing target** and **Incoming deck** groups. Tap a placement to
-select it directly; tap a value or its arrows to change it. Phrase options appear only in
-Phrase mode; the hot-cue slot appears only when **Use any hot cue** is off. Settings save
-automatically and use the Mod Menu's active theme.
+**Quick controls** shows placement buttons and a sample preview above **Outgoing target**
+and **Incoming deck**. Tap a placement to select it. Tap a value or its arrows to change it.
+Phrase options appear in Phrase mode. The hot-cue slot appears when **Use any hot cue** is off.
+Changes apply immediately and save automatically.
 
-The page fits the area the core supplies inside the 1280×800 deck screen. At 900×420 or
-larger it shows Quick controls together. Smaller/docked areas use **Guide / Targets /
-Incoming** tabs and bottom page arrows, keeping every touch target at least 44×44 pixels.
-Turn the browse knob to move focus; press it to change the focused setting. BACK returns
-to the menu. The sample preview illustrates placement and is not live playback timing.
-
-Display changes apply immediately and are saved with the other Anchor settings.
+Smaller or docked settings pages use **Guide**, **Targets** and **Incoming** tabs with page
+arrows. Turn the browse knob to move focus and press it to change the focused setting. BACK
+returns to the same menu selection. The preview shows a sample placement.
 
 The guide appears in the **two-deck waveform view**. The card covers the blank/pad
 area above the lower track panels; the sidebar covers the native Beat FX panel when open.
@@ -47,7 +41,7 @@ sidebar explains how to load both decks, start A and cue B.
 
 ## Use it
 
-1. Load two analysed tracks, with the outgoing track playing.
+1. Load two analyzed tracks, with the outgoing track playing.
 2. Tap the guide or its **A TARGET** control. Pick the outgoing phrase
    boundary, hot cue or grid boundary where the incoming drop should land.
 3. Tap **B TARGET** to choose a phrase start, Hot Cue or **SET HERE**, then prepare B's start/loop.
@@ -69,6 +63,8 @@ playback selection change. Two unrelated tracks already playing require an expli
 | `EXIT IN …` | Keep looping; this counts down to the final loop pass |
 | `READING LOOP` | Wait for the SDK to publish the working loop |
 | `LOOP STATE UNAVAILABLE` | The SDK has no usable working loop state for timing |
+| `LOOP BEFORE TARGET` | Move the loop so it ends at or before the selected B point |
+| `CUE AT LOOP START` | Reposition B to the loop start before launching |
 | `EXIT LOOP NOW` | Press EXIT anywhere during this pass |
 | `TARGET IN …` | The selected B point is approaching |
 | `B TARGET PASSED` | Reposition B or choose another B target |
@@ -79,7 +75,7 @@ playback selection change. Two unrelated tracks already playing require an expli
 | `READING TRACKS` | Wait for the SDK's analysis events |
 | `READING DECKS` | Wait for current playback timing |
 | `HOT CUES UNAVAILABLE` | Choose a phrase or grid target |
-| `ANALYSE TRACK` | Analyse/reload the indicated track in rekordbox |
+| `ANALYSE TRACK` | Analyze the indicated track in rekordbox, then reload it |
 
 Countdowns use bars and beats: `4.4`, `4.3`, `4.2`, `4.1`, then `3.4`.
 The final bar reads `1.4` through `1.1`, followed by NOW. Beat ticks round up so the cue never
@@ -91,7 +87,7 @@ Cyan numbers indicate **bars.beats**; the entire counter turns amber in the **fi
 The bar numeral retains each layout's size; the `.beat` suffix uses a smaller font.
 Purple status text and the **LOOPING** label identify incoming playback in a confirmed loop.
 Green indicates act now or aligned, amber messages indicate a warning, and red indicates a
-missed target. Text accompanies the colour. Details such as loop
+missed target. Text accompanies the color. Details such as loop
 counts and phase errors are secondary to the next action: the card's target picker shows
 the detailed status, and the sidebar picker shows its loop count. The compact ribbon picker
 keeps its available space for target chips.
@@ -151,32 +147,23 @@ plan or follow the run to B's target after EXIT.
 
 Analysis times are source milliseconds at 100% pitch. The planner aligns the two audible
 playheads to a shared monotonic time and uses the live playback rate where available. For
-a paused launch it uses current tempo divided by the analysed tempo. The PLAY calculation
+a paused launch it uses current tempo divided by the analyzed tempo. The PLAY calculation
 subtracts B's travel time from A's target deadline. For an engaged loop it also considers
 whole passes and the travel from loop-out to B's target.
 
+See the SDK guide for [deck-status subscriptions and analysis revisions](https://github.com/paixaop/az-mods-sdk/blob/main/docs/17-deck-status.md).
+
 ## Build and verify
 
-With the SDK at `../../az-mods-sdk`:
+From the Anchor directory, with the SDK at `../../az-mods-sdk`.
 
 ```sh
-make unit ui-test
-make unit CC=clang UNIT_SAN_FLAGS='-fsanitize=address,undefined -fno-sanitize-recover=all'
-make test SAN=plain,asan,tsan
 ../../az-mods-sdk/tools/azmod-pack build .
 ../../az-mods-sdk/tools/azmod-pack package .
-make previews
 ```
 
-The single installable package is `dist/anchor-0.7.0.azmod`. UI integration checks exercise
-all three settings, live surface movement, saved selection, target paging/taps/BACK, deck
-roles and text bounds. The SDK harness adds randomized callbacks and sanitizers.
-See [TESTING.md](TESTING.md) for the deck checks.
-
-`make previews` requires Pillow and a local monospace font. It renders the real C draw calls
-into PNG/SVG and JSON under `output/implemented-previews/`; the host font differs from the
-deck's native font. `out/render_ui file.json play|now|exit|selector ribbon|card|sidebar`
-produces an individual draw list.
+The package is `dist/anchor-<version>.azmod`, using the version in [azmod.json](azmod.json).
+See [Testing](TESTING.md) for host checks, preview rendering and physical-deck checks.
 
 | Source | Purpose |
 |---|---|
@@ -188,4 +175,6 @@ produces an individual draw list.
 | deck.c/.h | Status receipts and mod-owned copies of analysis |
 | tests/, tools/ | Host checks, renderer and development helpers |
 
-GPL-3.0-only. Not affiliated with AlphaTheta, Pioneer DJ or rekordbox.
+## License
+
+GPL-3.0-only. See [LICENSE](LICENSE). Not affiliated with AlphaTheta, Pioneer DJ or rekordbox.

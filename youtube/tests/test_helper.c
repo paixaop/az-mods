@@ -89,6 +89,16 @@ static void search_cases(char *exe, char *dir)
     cancellation(exe, dir);
 }
 
+static void expect_audio(const char *path, const char *expected)
+{
+    char bytes[64];
+    FILE *audio = fopen(path, "rb");
+    assert(audio);
+    size_t length = fread(bytes, 1, sizeof bytes, audio);
+    assert(length == strlen(expected) && !memcmp(bytes, expected, length));
+    assert(feof(audio) && fclose(audio) == 0);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 3);
@@ -112,11 +122,13 @@ int main(int argc, char **argv)
     assert(rmdir(remux) == 0);
     assert(run(argv[1], dir, "download", "aqz-KE-bpKQ") == 0);
     result(dir, '0');
+    file_path(path, dir, "aqz-KE-bpKQ.m4a");
+    expect_audio(path, "remuxed audio fixture");
+    FILE *audio = fopen(path, "wb");
+    assert(audio && fputs("previously published audio", audio) >= 0 && fclose(audio) == 0);
     assert(run(argv[1], dir, "download", "aqz-KE-bpKQ") == 5);
     result(dir, '5');
-    file_path(path, dir, "aqz-KE-bpKQ.m4a");
-    FILE *audio = fopen(path, "r");
-    assert(audio && fgetc(audio) == 'a' && fclose(audio) == 0);
+    expect_audio(path, "previously published audio");
     assert(unlink(path) == 0 && rmdir(dir) == 0);
     puts("YouTube subprocess format, search, failure and publication paths passed");
     return 0;

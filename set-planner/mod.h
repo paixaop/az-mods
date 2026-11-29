@@ -11,9 +11,9 @@
 #define SP_MAX_ENTRIES 20000
 #define SP_CACHE_PATH_MAX 512
 
-enum SpJob { SP_NO_JOB, SP_LOAD, SP_PREVIEW, SP_REFRESH, SP_APPLY };
+enum SpJob { SP_NO_JOB, SP_LOAD, SP_PREVIEW, SP_REFRESH, SP_APPLY, SP_FOLDERS };
 enum SpPhase { SP_IDLE, SP_WORKING, SP_DONE };
-enum SpPage { SP_SETTINGS, SP_SETUP, SP_TRACKS, SP_ORDER, SP_ENERGY, SP_NOTICE };
+enum SpPage { SP_SETTINGS, SP_SETUP, SP_TRACKS, SP_ORDER, SP_ENERGY, SP_NOTICE, SP_DESTINATION };
 enum SpEnergy { SP_MISSING, SP_FULL, SP_PHRASE, SP_PHRASES, SP_ENERGY_COUNT };
 enum SpOccurrence { SP_FIRST, SP_MIDDLE, SP_LAST, SP_OCCURRENCE_COUNT };
 
@@ -58,6 +58,16 @@ typedef struct {
 } SpTrackSetup;
 
 typedef struct {
+    uint32_t id, parent;
+    char name[AZ_PLAYLIST_COPY_NAME_MAX], path[256];
+} SpFolder;
+
+typedef struct {
+    SpFolder *items;
+    int count, capacity, error;
+} SpFolders;
+
+typedef struct {
     int stick, playlist;
     char playlist_name[192];
     SpOrder source;
@@ -67,11 +77,15 @@ typedef struct {
     SpMove *moves;
     int move_count, verified;
     az_playlist_move_result_v1 pending_move;
+    uint64_t copy_receipt;
+    az_playlist_copy_result_v1 copy;
     int unknown_energy, fallback_energy, cache_hits;
     bool can_resume;
     SpMetrics original, planned;
     SpTimeline timeline;
     SpTrackSetup setup;
+    SpFolders folders;
+    SpFolder destination;
 } SpModel;
 
 typedef struct {
@@ -129,6 +143,10 @@ int sp_load_target(SpRuntime *runtime);
 int sp_read_order(SpRuntime *runtime, SpOrder *out);
 int sp_read_selection(SpRuntime *runtime);
 int sp_order_check(SpRuntime *runtime);
+bool sp_has_destination(const SpRuntime *runtime);
+int sp_read_folders(SpRuntime *runtime);
+void sp_clear_folders(SpFolders *folders);
+int sp_save_destination(SpRuntime *runtime);
 int sp_refresh_tracks(SpRuntime *runtime);
 bool sp_same_source(const SpOrder *a, const SpOrder *b);
 void sp_analyze_track(SpRuntime *runtime, int index);

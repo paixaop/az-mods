@@ -357,7 +357,9 @@ static void test_rule_help(void)
 }
 int main(void)
 {
-    az_core_v1 core = { .size = sizeof core,
+    /* The MCP settings test continues exercising the registered SDK after
+     * this included entry point returns. */
+    static const az_core_v1 core = { .size = sizeof core,
                         .abi = AZ_MOD_ABI,
                         .draw_text = draw_text,
                         .fill_rect = fill,

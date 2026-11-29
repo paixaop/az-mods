@@ -2,11 +2,12 @@
 
 ## Automated checks
 
-Run these checks from the Beatport Remember directory.
+Run these checks from the Beatport Remember directory with the fork SDK at
+`../../az-mods-sdk`.
 
 ```sh
 make test
-make test-harness SAN='plain asan'
+make test-harness
 ../../az-mods-sdk/tools/azmod-pack build .
 ../../az-mods-sdk/tools/azmod-pack package .
 ```
@@ -28,11 +29,11 @@ They cover:
 - Refreshing changed status without continuously repainting unchanged state.
 - Handling a nonterminated username defensively, and allowing BACK navigation.
 
-Plain, AddressSanitizer/UBSan and ThreadSanitizer runs are available through
-`SAN`. The mod starts no threads; ThreadSanitizer covers these mocked callback
-scenarios, not concurrency inside the core service. The generic SDK harness
-supplies an in-memory service stand-in and checks callback/rendering rules;
-it does not access firmware or a real account.
+Both targets default to plain, AddressSanitizer/UBSan and ThreadSanitizer passes.
+Use `SAN=plain` or `SAN='plain asan'` to select a subset. These tests use a mock
+login service. `make test-harness` also checks the mod's callbacks and drawing
+with the SDK harness. Use the physical-deck checks for native login and storage
+behavior.
 
 ## Physical-deck acceptance
 
@@ -55,6 +56,6 @@ build. Verify these cases on supported firmware before publishing.
 6. Forget the saved login, wait for **No saved login**, restart and confirm
    neither field is filled. Check storage failure/retry behavior in the core's
    fault-injection tests instead of filling the deck's settings partition.
-7. With the user's own account, complete one authentication round trip:
-   enter credentials → LOG IN → restart → automatic login → streaming track.
-   A clean crash log or a returned dispatch call does not prove authentication.
+7. Enter credentials for your test account and press **LOG IN**. Restart the
+   deck, wait for automatic login and load a streaming track to confirm Beatport
+   accepted the login.

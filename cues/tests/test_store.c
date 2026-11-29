@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "cues.h"
 #include <assert.h>
+#include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,6 +10,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 static const char *grow_after_stat;
+static int fail_next_sync;
 static int checked_stat(int fd, struct stat *st)
 {
     int result = fstat(fd, st);
@@ -20,9 +23,20 @@ static int checked_stat(int fd, struct stat *st)
     }
     return result;
 }
+static int checked_sync(int fd)
+{
+    if (fail_next_sync) {
+        fail_next_sync = 0;
+        errno = EIO;
+        return -1;
+    }
+    return fsync(fd);
+}
 #define fstat checked_stat
+#define fsync checked_sync
 #include "../store.c"
 #undef fstat
+#undef fsync
 static char directory[256];
 static int usb = 1;
 static int worker_starts, refuse_worker;
@@ -47,6 +61,35 @@ static void run_worker(void)
 }
 static cues_config config, loaded;
 static char status[160];
+
+static void check_replacement_failure(const char *path, const char *previous, size_t size)
+{
+    cues_config updated = config;
+    snprintf(updated.groups[0].name, sizeof updated.groups[0].name, "Retry saved");
+    updated.groups[0].rules[0].offset = -8;
+    fail_next_sync = 1;
+    assert(cues_store_request(&updated, 8) == 1);
+    run_worker();
+    unsigned revision;
+    assert(cues_store_take(&revision, status, sizeof status) == -1 && revision == 8);
+    assert(!fail_next_sync && strstr(status, "Cannot save"));
+    char bytes[8192];
+    FILE *canonical = fopen(path, "rb");
+    assert(canonical && fread(bytes, 1, sizeof bytes, canonical) == size);
+    assert(feof(canonical) && !fclose(canonical) && !memcmp(bytes, previous, size));
+    DIR *dir = opendir(directory);
+    assert(dir);
+    static const char prefix[] = "cue-rules.json.tmp.";
+    for (const struct dirent *entry = readdir(dir); entry; entry = readdir(dir))
+        assert(strncmp(entry->d_name, prefix, sizeof prefix - 1));
+    assert(!closedir(dir));
+
+    assert(cues_store_request(&updated, 9) == 1);
+    run_worker();
+    assert(cues_store_take(&revision, status, sizeof status) == 1 && revision == 9);
+    assert(load_config(directory, "cue-rules.json", &loaded, status, sizeof status));
+    assert(!strcmp(loaded.groups[0].name, "Retry saved") && loaded.groups[0].rules[0].offset == -8);
+}
 
 static void nonregular_entries(const az_core_v1 *core, const char *path)
 {
@@ -108,6 +151,7 @@ int main(void)
     json[saved] = 0;
     assert(strstr(json, "\"offset\":{\"value\":-16,\"unit\":\"bars\"}"));
     assert(strstr(json, "\"sentence\":\"Create a Memory Cue, at the end of all Chorus/Drop phrases"));
+    check_replacement_failure(path, json, saved);
     /* Replacing the USB JSON directly takes effect at the next initialization. */
     snprintf(config.groups[0].name, sizeof config.groups[0].name, "USB replacement");
     int count = cues_config_json(&config, json, sizeof json);

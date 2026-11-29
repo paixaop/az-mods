@@ -4,9 +4,16 @@ set -eu
 cd "$(dirname "$0")/.."
 inc=${1:-../../az-mods-sdk/include}
 passes=${2:-plain asan tsan}
+# Split the space-separated list without expanding pathname patterns.
+set -f
+set -- $passes
+if [ "$#" -eq 0 ]; then
+    echo 'Select at least one sanitizer pass (plain, asan or tsan)' >&2
+    exit 2
+fi
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT HUP INT TERM
-for pass in $passes; do
+for pass do
     case "$pass" in
         plain) flags='-O2' ;;
         asan) flags='-g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all' ;;

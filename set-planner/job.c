@@ -37,6 +37,8 @@ void sp_discard_plan(SpModel *model)
     model->move_count = 0;
     model->verified = 0;
     model->pending_move = (az_playlist_move_result_v1){0};
+    model->copy_receipt = 0;
+    model->copy = (az_playlist_copy_result_v1){0};
     model->can_resume = false;
 }
 
@@ -45,6 +47,8 @@ void sp_discard_selection(SpModel *model)
     sp_discard_plan(model);
     sp_clear_order(&model->source);
     sp_clear_track_setup(&model->setup);
+    sp_clear_folders(&model->folders);
+    model->destination = (SpFolder){0};
     free(model->tracks);
     free(model->inputs);
     model->tracks = NULL;
@@ -121,7 +125,7 @@ static int plan_playlist(SpRuntime *runtime)
         return AZ_FAILED;
     if (!sp_build_timeline(model, &runtime->options))
         return AZ_FAILED;
-    model->can_resume = model->move_count > 0;
+    model->can_resume = model->move_count > 0 || model->destination.id;
     return sp_order_check(runtime);
 }
 
@@ -261,6 +265,8 @@ int sp_apply_preview(SpRuntime *runtime)
     if (!model->can_resume)
         return AZ_INVALID;
     runtime->sync_failed = false;
+    if (model->destination.id)
+        return sp_save_destination(runtime);
     int count = (int)model->source.identity.total;
     int *expected = malloc((size_t)count * sizeof *expected);
     if (!expected)
@@ -296,6 +302,7 @@ static int execute_job(SpRuntime *runtime)
     case SP_PREVIEW:
     case SP_REFRESH: return sp_create_preview(runtime);
     case SP_APPLY: return sp_apply_preview(runtime);
+    case SP_FOLDERS: return sp_read_folders(runtime);
     default: return AZ_INVALID;
     }
 }

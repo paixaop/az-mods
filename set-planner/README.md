@@ -1,24 +1,29 @@
 # Set Planner
 
-Set Planner orders a rekordbox USB playlist using harmonic key, effective BPM, and energy from saved analysis. It ports the FletDJ ordering approach, including tempo and energy clustering, transition scoring, and seeded optimization. The deck SDK exposes key, BPM, and duration for this calculation. Genre is unavailable in the playlist metadata.
+Set Planner orders a rekordbox USB playlist using harmonic key, tempo and energy from saved
+analysis. It ports the FletDJ approach, including tempo and energy clustering, transition
+scoring and seeded optimization. It requires AZ-MODS 1.2.8 or newer with the public Plan Set,
+USB playlist order, playlist move and track-analysis services.
 
 ## Plan a set
 
-Highlight a USB playlist in the deck browser or open its track list. Press the deck’s **MENU** button and tap **Plan Set** in the button row. If the row is full, open **Edit** to find **Plan Set**. **BACK** returns to the browser.
+Highlight a USB playlist in the deck browser or open its track list. Press the deck's **MENU** button and tap **Plan Set** in the button row. If the row is full, open **Edit** to find **Plan Set**. **BACK** returns to the browser.
 
 ![Plan set screen showing Track setup, Preview set, the selected opener and closer, and the Primetime energy curve](docs/plan-set.png)
 
 Open **Track setup** to work from the current playlist order before running the planner. Select a track, tap **Start sequence**, then tap more tracks in playback order. Use the browser knob or tap the scrollbar to reach tracks anywhere in the list. Tap **Lock sequence** to place them together in the working list. You can create multiple sequences. Select a grouped track to edit or unlock its sequence. Repeated tracks remain distinct playlist entries.
 
-The teal bracket marks a locked sequence. The **Pick** numbers and the bar above **Lock sequence** show the playback order for the sequence you’re building.
+The teal bracket marks a locked sequence. The **Pick** numbers and the bar above **Lock sequence** show the playback order for the sequence you're building.
 
 ![Track setup showing a locked two-track opener and three more tracks selected in playback order](docs/track-setup.png)
 
-Use **Set as opener** or **Set as closer** to pin a track or its entire sequence at that end of the set. Clear a pin to let the planner choose that endpoint. Tap **Done**, then **Preview set**. The optimizer moves each locked sequence as a unit and scores each track at its planned position. Locks and pins carry over when you rerun the preview in the same planning session. **Save order** writes the reviewed order to the USB playlist.
+Use **Set as opener** or **Set as closer** to pin a track or its entire sequence at that end of the set. Clear a pin to let the planner choose that endpoint. Tap **Done**, then **Preview set**. The optimizer moves each locked sequence as a unit and scores each track at its planned position. Locks and pins carry over when you rerun the preview in the same planning session.
+
+To keep the source playlist, open **Destination** in **Plan set** and choose an existing folder on the same USB. The picker identifies nested folders by their parent path. The folder picker appears on core builds with ordered playlist copies. Choose **Original playlist (reorder in place)** to switch back.
 
 In **Plan set**, tap **Curve** to cycle through presets. Drag the dots to change energy. Interior dots can also move earlier or later in the set. Drag either end dot up or down to set the opening or closing energy. **Reset to preset** discards your edits. The custom curve applies to this planning session. After reviewing an order, tap **Edit curve** and then **Preview set** to run the planner with your changes.
 
-Change defaults under **Mod Menu → Community Mods → Installed → Set Planner → Settings**.
+Change defaults under **Mod Menu > Community Mods > Installed > Set Planner > Settings**.
 
 ## Energy source
 
@@ -48,20 +53,42 @@ Tap the chart or select a track in **Running order** to inspect the incoming tra
 
 Colored markers flag difficult transitions on the incoming track. **Jump** means the BPM gap exceeds the configured tempo warning limit. With half/double tempo enabled, the gap is the smallest difference at original, half, or double tempo. **Key clash** flags keys at least four positions apart on the Camelot wheel.
 
-## USB cache and playlist changes
+Enable **Playlist Editing** in the Mod Menu before saving. Then confirm the save from the preview.
+
+| Destination | Action |
+|---|---|
+| Original playlist | Tap **Save order**. The mod checks the playlist revision, exact entries and Device Library sync for each move. BACK requests cancellation. The mod verifies an accepted move before stopping. Choose **Resume saving** when the current order still matches the verified moves. |
+| Folder on the same USB | Tap **Save new playlist**. The new playlist uses the source name followed by ` (Set)`. If that name exists in the folder, the core adds a number. Use **Check save status** if the write is pending. If the deck says **Check destination**, inspect the folder before trying again. |
+
+If the deck reports a Device Library sync failure, check the playlist on the USB. The change may
+already be present in OneLibrary.
+
+## USB cache
 
 The mod saves verified energy calculations and their track metadata under
 `MODS/community-mods/set-planner/data/track-analysis-v3/` on the USB that installed the mod. Use that USB for the playlist to get persistent caching. Other USB playlists can still be planned and saved. The cache matches the rekordbox track ID, USB-relative path, title, artist, key, BPM, and duration. Full-track, one-phrase, and all-of-a-type scores are cached separately along with how each score was measured. The planner reads current USB metadata to detect changes and recalculates the playlist-relative normalization every time.
 
 Use **Refresh analysis and preview** after reanalyzing tracks in rekordbox if their visible metadata stayed the same. It refreshes the selected mode and clears the other saved scores for each processed track. Tracks missing analysis are retried the next time they are requested.
 
-**Preview set** can update the analysis cache. To write the reviewed order, enable **Playlist Editing** in Mod Menu, select **Save order**, and confirm. The mod verifies the playlist revision, exact entries, and Device Library sync for each move. BACK requests cancellation. A write already accepted by the deck is checked before saving stops. A partial save can be resumed when the current order still matches the verified moves.
-
 ## Build and test
 
-Use the ARM64 AZ-MODS SDK toolchain to build `set-planner.so`. The deck needs a core with the public Plan Set menu action, playlist-order, playlist-move, and track-analysis services.
+From the Set Planner directory, with the SDK at `../../az-mods-sdk`.
 
 ```sh
-make AZ_SDK_INCLUDE=/sdk/include OUT=/out
 make unit
+../../az-mods-sdk/tools/azmod-pack build .
+../../az-mods-sdk/tools/azmod-pack package .
 ```
+
+`make unit` checks the planner, cache, locked sequences and playlist saves with a mock SDK.
+On a deck, use a test USB with a playlist that has duplicate tracks and a nested destination
+folder. Verify that **Save order** preserves every entry in the selected order. Then use
+**Save new playlist** and verify the copy's order and the source playlist's order separately.
+With **Playlist Editing** off, confirm the deck refuses the save.
+
+See the SDK's [USB library reference](https://github.com/paixaop/az-mods-sdk/blob/main/docs/API.md#the-library-on-a-usb)
+for the Plan Set action and playlist operations.
+
+## License
+
+GPL-3.0-only. See [LICENSE](LICENSE).

@@ -33,6 +33,11 @@ static bool changed_page, bad_row, bad_tracks, no_phrases, cancel_wave;
 static bool roster_mismatch, wave_invalid, short_map, unfinished_wave, silent_wave, long_title;
 static uint32_t wave_format;
 static unsigned requests, waves, moves, fail_sync, redraws, pending;
+static unsigned copies;
+static int folder_error, copy_status_error;
+static bool copy_sync_failed;
+static uint32_t saved_positions[LARGE], saved_tracks[LARGE];
+static char asked_action[64], asked_message[192];
 static unsigned busy_order, busy_after_move;
 static az_playlist_move_v1 saved;
 static uint64_t receipt, tracked_ticket;
@@ -52,6 +57,9 @@ static void fixture(uint32_t count)
     generation = 2;
     receipt = 0;
     requests = waves = moves = fail_sync = 0;
+    copies = 0;
+    folder_error = copy_status_error = 0;
+    copy_sync_failed = false;
     wave_missing = busy_release = false;
     busy_order = busy_after_move = 0;
     changed_page = bad_row = bad_tracks = no_phrases = cancel_wave = false;
@@ -72,13 +80,16 @@ static int playlists(const char *id, int stick, int (*fn)(int, int, const char *
     assert(strcmp(id, SP_ID) == 0);
     if (stick == 1)
         return AZ_NOT_FOUND;
-    if (fn(31, 999, "Sets", 1, user))
+    if (folder_error)
+        return folder_error;
+    if (fn(31, 0, "Sets", 1, user))
         return 0;
     if (fn(44, 31, "Party", 0, user))
         return 0;
     if (fn(30, 0, NULL, 0, user))
         return 0;
-    return 1;
+    fn(32, 31, "Recordings", 1, user);
+    return 0;
 }
 
 static int tracks(const char *id, int stick, int playlist,
@@ -284,6 +295,41 @@ static int move_status(const char *id, uint64_t number, az_playlist_move_result_
     return AZ_OK;
 }
 
+static int copy_playlist(const char *id, const az_playlist_copy_v1 *request, uint64_t *number)
+{
+    assert(!strcmp(id, SP_ID) && request->size == sizeof *request && request->version == AZ_DATA_VERSION);
+    assert(!request->stick && request->playlist_id == 44 && request->folder_id == 32);
+    assert(request->folder_parent == 31 && !strcmp(request->folder_name, "Recordings"));
+    assert(request->source_generation == generation && request->library_id == 9 && request->count == length);
+    if (request->revision != revision)
+        return AZ_STALE;
+    for (uint32_t i = 0; i < length; ++i) {
+        uint32_t position = request->positions[i];
+        assert(position >= 1 && position <= length);
+        saved_positions[i] = position;
+        saved_tracks[i] = entries[position - 1].track_id;
+    }
+    ++copies;
+    pending = 1;
+    *number = ++receipt;
+    return AZ_PENDING;
+}
+
+static int copy_playlist_status(const char *id, uint64_t number, az_playlist_copy_result_v1 *result)
+{
+    assert(!strcmp(id, SP_ID) && number == receipt);
+    if (pending) {
+        --pending;
+        return AZ_PENDING;
+    }
+    if (copy_status_error)
+        return copy_status_error;
+    *result = (az_playlist_copy_result_v1){.size = sizeof *result, .version = AZ_DATA_VERSION,
+        .status = AZ_OK, .outcome = AZ_PLAYLIST_CREATED, .playlist_id = 16385,
+        .device_library = copy_sync_failed ? AZ_PDB_FAILED : AZ_PDB_CURRENT, .name = "Party (Set)"};
+    return AZ_OK;
+}
+
 static az_library_v1 library = {.abi = AZ_LIBRARY_ABI, .size = sizeof library,
     .lib_playlists = playlists, .lib_tracks = tracks, .track_resolve = resolve,
     .track_request = request, .track_acquire = acquire, .track_release = release,
@@ -390,6 +436,8 @@ static int confirm(const char *id, const char *title, const char *body, const ch
                    void (*fn)(int, void *), void *user)
 {
     assert(strcmp(id, SP_ID) == 0 && title && body && yes && !confirmation);
+    snprintf(asked_action, sizeof asked_action, "%s", yes);
+    snprintf(asked_message, sizeof asked_message, "%s", body);
     confirmation = fn;
     confirmation_user = user;
     return 0;
@@ -880,10 +928,9 @@ static void tap_track_action(int slot)
 
 static void finish(const az_mod_v1 *mod, int expected)
 {
-    for (int i = 0; i < 400 && atomic_load(&running->phase) != SP_DONE; ++i) {
-        mod->tick();
+    /* The UI tick consumes SP_DONE. Wait for the worker to publish it first. */
+    for (int i = 0; i < 400 && atomic_load(&running->phase) != SP_DONE; ++i)
         sp_delay();
-    }
     assert(atomic_load(&running->phase) == SP_DONE && running->result == expected);
     mod->tick();
     assert(atomic_load(&running->phase) == SP_IDLE);
@@ -1313,6 +1360,139 @@ static void test_grouped_preview_and_save(const az_mod_v1 *mod)
     assert(input(AZ_EV_BACK, 0, 0) && !planner_visible);
 }
 
+static void open_folder_picker(const az_mod_v1 *mod, int result)
+{
+    screen_draw("Destination");
+    click_row(1);
+    finish(mod, result);
+}
+
+static void choose_folder(const az_mod_v1 *mod)
+{
+    open_folder_picker(mod, AZ_OK);
+    screen_draw("Sets / Recordings");
+    click_row(2);
+    screen_draw("Sets / Recordings");
+    assert(running->model.destination.id == 32);
+}
+
+static void test_destination_save(const az_mod_v1 *mod)
+{
+    fixture(SMALL);
+    az_playlist_entry_v1 original[SMALL];
+    memcpy(original, entries, sizeof original);
+    assert(original[1].track_id == original[3].track_id && original[1].entry_id != original[3].entry_id);
+    notify_action(44, true, "Party");
+    finish(mod, AZ_OK);
+    pin_tracks();
+    screen_draw("Destination");
+    screen_draw("Original playlist");
+    folder_error = AZ_BUSY;
+    open_folder_picker(mod, AZ_BUSY);
+    screen_draw("library is busy");
+    folder_error = AZ_OK;
+    choose_folder(mod);
+    click_row(2);
+    finish(mod, AZ_OK);
+    screen_draw("Save new playlist");
+    screen_draw("Save in Sets / Recordings");
+    /* Freeze the reviewed order before opening confirmation. The SDK stub
+     * records what the job actually sends, including duplicate occurrences. */
+    assert(running->model.target[0] == 2 && running->model.target[SMALL - 1] == 0);
+    uint32_t reviewed[SMALL];
+    for (int i = 0; i < SMALL; ++i)
+        reviewed[i] = (uint32_t)running->model.target[i] + 1;
+    click_row(0);
+    assert(!strcmp(asked_action, "Create playlist") && strstr(asked_message, "Sets / Recordings"));
+    respond(0);
+    assert(!copies && !moves);
+    click_row(0);
+    respond(1);
+    finish(mod, AZ_OK);
+    screen_draw("New playlist saved");
+    screen_draw("Saved Party (Set)");
+    assert(!running->model.can_resume && copies == 1 && !moves && revision == 1);
+    assert(!memcmp(entries, original, sizeof original));
+    for (int i = 0; i < SMALL; ++i) {
+        assert(saved_positions[i] == reviewed[i]);
+        assert(saved_tracks[i] == original[reviewed[i] - 1].track_id);
+    }
+    assert(input(AZ_EV_BACK, 0, 0) && !planner_visible);
+}
+
+static void test_identity_destination_save(const az_mod_v1 *mod)
+{
+    fixture(1);
+    az_playlist_entry_v1 original = entries[0];
+    notify_action(44, true, "Party");
+    finish(mod, AZ_OK);
+    choose_folder(mod);
+    click_row(2);
+    finish(mod, AZ_OK);
+    screen_draw("Save new playlist");
+    click_row(0);
+    respond(1);
+    finish(mod, AZ_OK);
+    screen_draw("Saved Party (Set)");
+    assert(copies == 1 && !moves && revision == 1);
+    assert(saved_positions[0] == 1 && saved_tracks[0] == original.track_id);
+    assert(entries[0].entry_id == original.entry_id && entries[0].track_id == original.track_id &&
+           entries[0].position == original.position);
+    assert(input(AZ_EV_BACK, 0, 0) && !planner_visible);
+}
+
+static void test_destination_errors(const az_mod_v1 *mod)
+{
+    for (int i = 0; i < 3; ++i) {
+        fixture(1);
+        notify_action(44, true, "Party");
+        finish(mod, AZ_OK);
+        choose_folder(mod);
+        click_row(2);
+        finish(mod, AZ_OK);
+        assert(!running->model.move_count && running->model.can_resume);
+        if (i == 0)
+            ++revision;
+        if (i == 1)
+            copy_status_error = AZ_STALE;
+        if (i == 2)
+            copy_sync_failed = true;
+        click_row(0);
+        respond(1);
+        finish(mod, i == 0 ? AZ_STALE : AZ_FAILED);
+        assert(!running->model.can_resume && !moves && copies == (unsigned)(i != 0));
+        if (i == 1)
+            screen_draw("Check the destination folder");
+        if (i == 2)
+            screen_draw("Device Library sync failed");
+        assert(input(AZ_EV_BACK, 0, 0));
+        if (planner_visible)
+            assert(input(AZ_EV_BACK, 0, 0));
+    }
+}
+
+static void test_clear_destination(const az_mod_v1 *mod)
+{
+    fixture(SMALL);
+    notify_action(44, true, "Party");
+    finish(mod, AZ_OK);
+    choose_folder(mod);
+    open_folder_picker(mod, AZ_OK);
+    screen_draw("Original playlist (reorder in place)");
+    click_row(0);
+    assert(!running->model.destination.id);
+    pin_tracks();
+    click_row(2);
+    finish(mod, AZ_OK);
+    screen_draw("Save order");
+    click_row(0);
+    assert(!strcmp(asked_action, "Save order"));
+    respond(1);
+    finish(mod, AZ_OK);
+    assert(!copies && moves > 0);
+    assert(input(AZ_EV_BACK, 0, 0) && !planner_visible);
+}
+
 static void test_screen(void)
 {
     fixture(SMALL);
@@ -1406,6 +1586,12 @@ static void test_screen(void)
     test_zoom_ui(mod);
     test_sequence_selection_scroll(mod);
     test_grouped_preview_and_save(mod);
+    library.playlist_copy = copy_playlist;
+    library.playlist_copy_status = copy_playlist_status;
+    test_destination_save(mod);
+    test_identity_destination_save(mod);
+    test_destination_errors(mod);
+    test_clear_destination(mod);
     notify_action(44, true, "Party");
     finish(mod, AZ_OK);
     current_view = AZ_VIEW_SOURCE;

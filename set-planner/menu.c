@@ -5,7 +5,7 @@
 #include <string.h>
 
 enum { COL_HEADER = 36, PREVIEW_ROWS = 1 };
-enum { SETUP_TRACKS, SETUP_PREVIEW, SETUP_REFRESH, SETUP_ROWS };
+enum { SETUP_TRACKS, SETUP_DESTINATION, SETUP_PREVIEW, SETUP_REFRESH, SETUP_ROWS };
 static const int tempo_limits[] = {18, 4, 8, 12};
 
 void sp_open_page(SpRuntime *runtime, enum SpPage page)
@@ -29,16 +29,22 @@ static int energy_rows(SpEnergyChoice choice)
     }
 }
 
+static int setup_action(const SpRuntime *r, int index)
+{
+    return index >= SETUP_DESTINATION && !sp_has_destination(r) ? index + 1 : index;
+}
+
 static int item_count(const SpRuntime *runtime)
 {
     int count = (int)runtime->model.source.identity.total;
     switch (runtime->page) {
     case SP_SETTINGS: return 5;
-    case SP_SETUP: return SETUP_ROWS;
+    case SP_SETUP: return SETUP_ROWS - !sp_has_destination(runtime);
     case SP_NOTICE: return 0;
     case SP_TRACKS: return count;
     case SP_ORDER: return count + PREVIEW_ROWS;
     case SP_ENERGY: return energy_rows(runtime->energy_choice);
+    case SP_DESTINATION: return runtime->model.folders.count + 1;
     }
     return 0;
 }
@@ -46,7 +52,7 @@ static int item_count(const SpRuntime *runtime)
 static const char *page_title(enum SpPage page)
 {
     static const char *const titles[] = {"Set Planner settings", "Plan set",
-        "Track setup", "Set preview", "Energy source", "Set Planner"};
+        "Track setup", "Set preview", "Energy source", "Set Planner", "Destination"};
     return titles[page];
 }
 
@@ -124,12 +130,14 @@ static SettingRow row_content(const SpRuntime *runtime, int index, char *text, s
             {"Occurrence", occurrence_title(choice.occurrence)}};
         return rows[index];
     }
-    switch (index) {
+    switch (setup_action(runtime, index)) {
     case SETUP_TRACKS: {
         int count = model->setup.sequence_count;
         snprintf(text, size, "%d %s", count, count == 1 ? "sequence" : "sequences");
         return (SettingRow){"Track setup", text};
     }
+    case SETUP_DESTINATION:
+        return (SettingRow){"Destination", model->destination.id ? model->destination.path : "Original playlist"};
     case SETUP_PREVIEW: return (SettingRow){"Preview set", ""};
     default: return (SettingRow){"Refresh analysis and preview", ""};
     }
@@ -140,14 +148,18 @@ static const char *status_text(const SpRuntime *runtime)
     static const struct { int status; const char *message; } messages[] = {
         {AZ_OK, ""},
         {AZ_CANCELLED, "Cancelled."},
+        {AZ_PENDING, "Save is still in progress. Tap Check save status to look again."},
         {AZ_EMPTY, "This playlist is empty."},
-        {AZ_STALE, "USB or playlist changed. Reopen the playlist."},
+        {AZ_STALE, "USB or playlist changed, or the destination folder moved. Reopen the playlist."},
         {AZ_BUSY, "The library is busy. Try again."},
         {AZ_LIMIT, "Playlist exceeds the supported size."},
         {AZ_UNSUPPORTED, "Enable Playlist Editing in Mod Menu to save."}
     };
     if (runtime->sync_failed)
-        return "USB order verified. Device Library sync failed.";
+        return runtime->model.destination.id ? "Playlist created. Device Library sync failed."
+                                             : "USB order verified. Device Library sync failed.";
+    if (runtime->model.copy.outcome == AZ_PLAYLIST_CREATE_UNCERTAIN)
+        return "Save could not be verified. Check the destination folder.";
     for (size_t i = 0; i < sizeof messages / sizeof *messages; ++i)
         if (runtime->result == messages[i].status)
             return messages[i].message;
@@ -163,6 +175,7 @@ static const char *job_title(enum SpJob job)
 {
     switch (job) {
     case SP_LOAD: return "Reading tracks";
+    case SP_FOLDERS: return "Reading playlist folders";
     case SP_APPLY: return "Saving playlist order";
     default: return "Preparing the set";
     }
@@ -339,12 +352,23 @@ static az_rect edit_button(const SpRuntime *r)
 
 static bool save_has_progress(const SpModel *model)
 {
-    return model->verified || model->pending_move.outcome != AZ_PLAYLIST_NOT_MOVED;
+    return model->verified || model->pending_move.outcome != AZ_PLAYLIST_NOT_MOVED ||
+        model->copy_receipt || model->copy.outcome != AZ_PLAYLIST_NOT_CREATED;
 }
 
 static bool can_edit_curve(const SpRuntime *r)
 {
     return sp_dashboard(r) && !save_has_progress(&r->model);
+}
+
+static void save_action(const SpModel *model, char *action, size_t size)
+{
+    if (model->destination.id) {
+        snprintf(action, size, "%s", model->copy_receipt ? "Check save status" : "Save new playlist");
+        return;
+    }
+    snprintf(action, size, "%s (%d moves)", save_has_progress(model) ? "Resume saving" : "Save order",
+             model->move_count - model->verified);
 }
 
 static void draw_save(const Paint *p, az_rect area)
@@ -355,13 +379,20 @@ static void draw_save(const Paint *p, az_rect area)
     uint32_t color = p->action;
     sp_rect(p, x, area.y + 8, width, 38, color);
     char action[80];
-    bool resume = save_has_progress(model);
-    snprintf(action, sizeof action, "%s (%d moves)", resume ? "Resume saving" : "Save order",
-             model->move_count - model->verified);
+    save_action(model, action, sizeof action);
     int px = p->core->text_width(action, 18) > width - 20 ? 15 : 18;
     sp_label(p, x + 10, area.y + 14, action, px, width - 20, 0xffffff);
     if (runtime->cursor == 0)
         sp_rect(p, x, area.y + 43, width, 3, p->energy);
+}
+
+static const char *destination_status(const SpModel *model)
+{
+    if (model->copy.outcome == AZ_PLAYLIST_CREATED)
+        return "New playlist saved";
+    if (model->copy.outcome == AZ_PLAYLIST_CREATE_UNCERTAIN)
+        return "Check destination";
+    return "Reopen playlist to save";
 }
 
 static void draw_order_status(const Paint *p, az_rect area)
@@ -373,6 +404,10 @@ static void draw_order_status(const Paint *p, az_rect area)
     }
     int x = save_x(p->runtime);
     char message[80];
+    if (model->destination.id) {
+        sp_label(p, x, area.y + 14, destination_status(model), 16, area.x + area.w - x - SP_INSET, p->dim);
+        return;
+    }
     snprintf(message, sizeof message, "%s", model->move_count ? "Reopen playlist to save" : "Order already matches");
     if (model->verified)
         snprintf(message, sizeof message, "%d playlist moves verified", model->verified);
@@ -536,6 +571,18 @@ static void draw_setting(const Paint *p, int index, int y, uint32_t color)
     sp_rect(p, middle - 12, y - 5, 1, 31, p->rule);
 }
 
+static void draw_folder(const Paint *p, int index, int y, uint32_t color)
+{
+    const SpRuntime *r = p->runtime;
+    const SpModel *model = &r->model;
+    const SpFolder *folder = index ? &model->folders.items[index - 1] : NULL;
+    const char *label = folder ? folder->path : "Original playlist (reorder in place)";
+    int x = r->area.x + SP_INSET, right = r->area.x + r->area.w - SP_INSET;
+    sp_label(p, x, y, label, 21, right - x - 130, color);
+    if (model->destination.id == (folder ? folder->id : 0))
+        sp_label(p, right - 117, y, "Selected", 17, 100, p->energy);
+}
+
 static void draw_scrollbar(const Paint *p, int count)
 {
     const SpRuntime *r = p->runtime;
@@ -561,6 +608,8 @@ static void draw_rows(const Paint *p)
         int text_y = y + (r->row_height - (table ? 33 : 31)) / 2;
         if (table)
             draw_track(p, i, text_y, fg);
+        else if (r->page == SP_DESTINATION)
+            draw_folder(p, i, text_y, fg);
         else
             draw_setting(p, i, text_y, fg);
     }
@@ -572,8 +621,9 @@ static void setup_control(const Paint *p, az_rect box, int index)
     const SpRuntime *r = p->runtime;
     char value[96];
     SettingRow row = row_content(r, index, value, sizeof value);
-    uint32_t bg = index == SETUP_PREVIEW ? p->action : (r->cursor == index ? p->select : p->head);
-    uint32_t fg = index == SETUP_PREVIEW ? 0xffffff : p->text;
+    bool preview = setup_action(r, index) == SETUP_PREVIEW;
+    uint32_t bg = preview ? p->action : (r->cursor == index ? p->select : p->head);
+    uint32_t fg = preview ? 0xffffff : p->text;
     sp_rect(p, box.x, box.y, box.w, box.h, bg);
     if (r->cursor == index)
         sp_rect(p, box.x, box.y, 3, box.h, p->energy);
@@ -597,17 +647,18 @@ static void draw_setup(const Paint *p)
     const SpRuntime *r = p->runtime;
     az_rect arc = sp_setup_layout(r->area).card;
     int x = r->area.x + SP_INSET, w = arc.x - x - 14;
-    az_rect box = {x, arc.y, w, 309};
+    int count = item_count(r);
+    az_rect box = {x, arc.y, w, 165 + count * r->row_height};
     sp_card(p, box);
     sp_label(p, x + 19, box.y + 14, "Playlist", 23, w - 38, p->text);
     char summary[115], energy[96];
     snprintf(summary, sizeof summary, "%u tracks  /  USB %d", r->model.source.identity.total,
              r->model.stick + 1);
     sp_label(p, x + 19, box.y + 48, summary, 17, w - 38, p->dim);
-    for (int i = 0; i < SETUP_ROWS; ++i)
+    for (int i = 0; i < count; ++i)
         setup_control(p, (az_rect){x + 16, track_start(r) + i * r->row_height,
                       w - 32, r->row_height - 6}, i);
-    draw_endpoints(p, box, track_start(r) + SETUP_ROWS * r->row_height + 5);
+    draw_endpoints(p, box, track_start(r) + count * r->row_height + 5);
     energy_summary(r->energy_choice, energy, sizeof energy);
     snprintf(summary, sizeof summary, "Energy source: %s", energy);
     sp_draw_setup_arc(p, summary);
@@ -630,9 +681,18 @@ static void draw_footer(const Paint *p)
         snprintf(metrics, sizeof metrics, "Max tempo gap %.1f BPM  |  Key clashes %d  |  Missing energy %d  |  %d cached  |  Track energy 0-100",
                  model->planned.max_bpm, model->planned.key_warnings, model->unknown_energy, model->cache_hits);
         sp_label(p, x, y + 2, metrics, 17, width, p->text);
-        if (model->fallback_energy)
+        if (model->destination.id) {
+            const char *folder = model->destination.path;
+            if (model->copy.outcome == AZ_PLAYLIST_CREATED)
+                snprintf(metrics, sizeof metrics, "Saved %.180s", model->copy.name);
+            else
+                snprintf(metrics, sizeof metrics, "Save in %.180s", folder);
+            sp_label(p, x, y + 23, metrics, 15, width, p->dim);
+        } else if (model->fallback_energy)
             sp_label(p, x, y + 23, "* Full-track or waveform-height estimate", 15, width, p->dim);
     }
+    if (r->page == SP_DESTINATION)
+        sp_label(p, x, y + 8, "Choose a folder on this USB for a new playlist.", 19, width, p->dim);
 }
 
 static void draw_busy(const Paint *p)
@@ -781,14 +841,23 @@ static void settings_select(SpRuntime *runtime)
 
 static void setup_select(SpRuntime *runtime)
 {
-    switch (runtime->cursor) {
+    int action = setup_action(runtime, runtime->cursor);
+    switch (action) {
     case SETUP_TRACKS: sp_open_page(runtime, SP_TRACKS); break;
+    case SETUP_DESTINATION: sp_post_job(runtime, SP_FOLDERS); break;
     case SETUP_PREVIEW:
     case SETUP_REFRESH:
         sp_reset_drag(runtime);
-        sp_post_job(runtime, runtime->cursor == SETUP_PREVIEW ? SP_PREVIEW : SP_REFRESH);
+        sp_post_job(runtime, action == SETUP_PREVIEW ? SP_PREVIEW : SP_REFRESH);
         break;
     }
+}
+
+static void choose_destination(SpRuntime *runtime)
+{
+    SpModel *model = &runtime->model;
+    model->destination = runtime->cursor ? model->folders.items[runtime->cursor - 1] : (SpFolder){0};
+    sp_open_page(runtime, SP_SETUP);
 }
 
 static void choose_energy(SpRuntime *runtime)
@@ -819,16 +888,34 @@ static void confirm_save(int yes, void *user)
     sp_redraw(runtime);
 }
 
+static int confirm_destination(SpRuntime *r)
+{
+    char message[192], playlist[96], folder[120];
+    native_label(r->model.playlist_name, playlist, sizeof playlist);
+    native_label(r->model.destination.path, folder, sizeof folder);
+    snprintf(message, sizeof message, "Create \"%.60s (Set)\" in \"%.85s\" on USB %d?",
+             playlist, folder, r->model.stick + 1);
+    return r->core->confirm(SP_ID, "Create set playlist?", message, "Create playlist", confirm_save, r);
+}
+
+static int confirm_in_place(SpRuntime *r)
+{
+    char message[160], playlist[96];
+    native_label(r->model.playlist_name, playlist, sizeof playlist);
+    snprintf(message, sizeof message, "Save the reviewed order to \"%.95s\" on USB %d?", playlist, r->model.stick + 1);
+    return r->core->confirm(SP_ID, "Save playlist order?", message, "Save order", confirm_save, r);
+}
+
 static void open_confirmation(SpRuntime *runtime)
 {
     if (runtime->cursor || !runtime->model.can_resume || runtime->confirmation_pending)
         return;
-    char message[160], playlist[96];
-    native_label(runtime->model.playlist_name, playlist, sizeof playlist);
-    snprintf(message, sizeof message, "Save the reviewed order to \"%.95s\" on USB %d?",
-             playlist, runtime->model.stick + 1);
-    runtime->confirmation_pending = runtime->core->confirm(SP_ID, "Save playlist order?",
-        message, "Save order", confirm_save, runtime) == 0;
+    if (runtime->model.copy_receipt) {
+        sp_post_job(runtime, SP_APPLY);
+        return;
+    }
+    int status = runtime->model.destination.id ? confirm_destination(runtime) : confirm_in_place(runtime);
+    runtime->confirmation_pending = status == 0;
     if (runtime->confirmation_pending)
         sp_reset_drag(runtime);
 }
@@ -852,6 +939,7 @@ static void select_row(SpRuntime *runtime)
     case SP_TRACKS: sp_select_setup_track(runtime, false); break;
     case SP_ORDER: order_select(runtime); break;
     case SP_ENERGY: choose_energy(runtime); break;
+    case SP_DESTINATION: choose_destination(runtime); break;
     }
 }
 
@@ -983,6 +1071,7 @@ static void completed(SpRuntime *runtime)
         runtime->sync_failed = false;
     switch (runtime->job) {
     case SP_LOAD: sp_open_page(runtime, SP_SETUP); break;
+    case SP_FOLDERS: sp_open_page(runtime, SP_DESTINATION); break;
     case SP_PREVIEW:
     case SP_REFRESH:
         sp_open_page(runtime, SP_ORDER);

@@ -38,29 +38,52 @@ static cmcp_json_t *call(const char *name, const char *args, int expected)
     assert(0);
 }
 
+static void expect_guide_target(unsigned position, unsigned rate, const char *expected_label)
+{
+    cmcp_json_t *result = call("read_guide", "{}", AZ_OK);
+    const char *label = cmcp_json_string(cmcp_json_object_get(result, "incomingTarget"));
+    assert(label && !strcmp(label, expected_label));
+    expect_ms(cmcp_json_int(cmcp_json_object_get(result, "incomingTargetMs")), position, rate);
+    cmcp_json_free(result);
+}
+
 int main(void)
 {
     assert(deck_regressions() == 0 && registered_count == 5);
-    C = &core;
-    cur_a = 0;
-    cur_b = 1;
-    static const an_cue_t cue[] = {{ .time_ms = 16000, .slot = 1, .label = "HOT" }};
-    decks[1].loaded = 1;
-    decks[1].epoch = 17;
-    decks[1].sample_rate = 48000;
-    decks[1].analysis.cues = cue;
-    decks[1].analysis.ncues = 1;
+    fixture_t a = {0}, b = {0};
+    loaded(&a, 0, 16, AZ_PLAYBACK_PLAYING, 1);
+    loaded(&b, 1, 17, AZ_PLAYBACK_PAUSED, 16);
+    b.hot[0].start_s = 24;
+    b.hot[0].valid |= AZ_CUE_COMMENT;
+    snprintf(b.hot[0].comment, sizeof b.hot[0].comment, "Break");
+    FIELD(&b, cues, live_hot, CUES_LIVE_HOT, AZ_AVAIL_READY, 1);
+    publish(&a, AZ_STATUS_INITIAL, watch.topics);
+    publish(&b, AZ_STATUS_INITIAL, watch.topics);
+    settings_set(SET_RULE, AN_RULE_GRID16);
 
     cmcp_json_t *result = call("read_guide", "{}", AZ_OK);
     assert(cmcp_json_int(cmcp_json_object_get(result, "incomingDeck")) == 2);
+    char prior_label[64];
+    const char *label = cmcp_json_string(cmcp_json_object_get(result, "incomingTarget"));
+    assert(label && *label && strcmp(label, "HC3 Break"));
+    snprintf(prior_label, sizeof prior_label, "%s", label);
+    expect_ms(cmcp_json_int(cmcp_json_object_get(result, "incomingTargetMs")), 32000, b.rate);
     cmcp_json_free(result);
     result = call("list_targets", "{\"role\":\"incoming\",\"kind\":\"hotCues\"}", AZ_OK);
-    assert(cmcp_json_array_len(cmcp_json_object_get(result, "targets")) == 1);
+    assert(cmcp_json_int(cmcp_json_object_get(result, "deck")) == 2);
+    assert(!strcmp(cmcp_json_string(cmcp_json_object_get(result, "loadEpoch")), "17"));
+    const cmcp_json_t *targets = cmcp_json_object_get(result, "targets");
+    assert(cmcp_json_array_len(targets) == 1);
+    const cmcp_json_t *target = cmcp_json_array_at(targets, 0);
+    expect_ms(cmcp_json_int(cmcp_json_object_get(target, "positionMs")), 24000, b.rate);
+    assert(!strcmp(cmcp_json_string(cmcp_json_object_get(target, "label")), "HC3 Break"));
     cmcp_json_free(result);
     cmcp_json_free(call("set_target", "{\"role\":\"incoming\",\"kind\":\"hotCues\","
-                                     "\"loadEpoch\":\"16\",\"positionMs\":16000}", AZ_STALE));
+                                     "\"loadEpoch\":\"16\",\"positionMs\":24000}", AZ_STALE));
+    expect_guide_target(32000, b.rate, prior_label);
     cmcp_json_free(call("set_target", "{\"role\":\"incoming\",\"kind\":\"hotCues\","
-                                     "\"loadEpoch\":\"17\",\"positionMs\":16000}", AZ_OK));
+                                     "\"loadEpoch\":\"17\",\"positionMs\":24000}", AZ_OK));
+    expect_guide_target(24000, b.rate, "HC3 Break");
     int original = settings_get(SET_SHOW);
     result = call("get_settings", "{}", AZ_OK);
     assert(cmcp_json_int(cmcp_json_object_get(result, "show")) == original);

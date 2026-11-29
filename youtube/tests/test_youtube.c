@@ -192,6 +192,22 @@ static int timed_out_launch(const char *directory)
     return 28;
 }
 
+static void put_oversized_search(const char *directory)
+{
+    char json[4096];
+    size_t used = 0;
+    json[used++] = '[';
+    for (unsigned i = 0; i < 26; ++i) {
+        int n = snprintf(json + used, sizeof json - used,
+                         "%s{\"id\":\"VIDEO%06u\",\"title\":\"Track %u\"}", i ? "," : "", i, i);
+        assert(n > 0 && (size_t)n < sizeof json - used - 1);
+        used += (size_t)n;
+    }
+    json[used++] = ']';
+    json[used] = '\0';
+    put(directory, "search.json", json);
+}
+
 static int launch(const char *mod_id, const char *exe, const char *const *args, const az_launch_opts *options)
 {
     assert(!strcmp(mod_id, YT_MOD_ID) && strstr(exe, "/youtube-helper"));
@@ -208,6 +224,8 @@ static int launch(const char *mod_id, const char *exe, const char *const *args, 
         }
         if (!strcmp(args[2], "corrupt"))
             put(args[1], "search.json", "{}");
+        else if (!strcmp(args[2], "oversized"))
+            put_oversized_search(args[1]);
         else {
             assert(!strcmp(args[2], "q"));
             put(args[1], "search.json", results);
@@ -313,6 +331,14 @@ static void search_cases(void)
     assert(provider.search(provider.user, "q", 2, track, 2, &page) == AZ_OK);
     assert(page.count == 1 && !page.has_more && !strcmp(track[0].id, "_--abcdef01"));
     assert(provider.search(provider.user, "q", UINT32_MAX, track, 2, &page) == AZ_OK);
+    assert(page.count == 0 && !page.has_more);
+    assert(provider.search(provider.user, "oversized", 22, track, 1, &page) == AZ_OK);
+    assert(page.count == 1 && page.has_more && !strcmp(track[0].id, "VIDEO000022"));
+    assert(provider.search(provider.user, "oversized", 23, track, 2, &page) == AZ_OK);
+    assert(page.count == 1 && !page.has_more && !strcmp(track[0].id, "VIDEO000023"));
+    assert(provider.search(provider.user, "oversized", 24, track, 2, &page) == AZ_OK);
+    assert(page.count == 0 && !page.has_more);
+    assert(provider.search(provider.user, "oversized", 25, track, 2, &page) == AZ_OK);
     assert(page.count == 0 && !page.has_more);
     assert(provider.search(provider.user, "timeout", 0, track, 2, &page) == AZ_CANCELLED);
     assert(!page.count && stop_requests == 1 && waits == 1827 && !pending_exit);
