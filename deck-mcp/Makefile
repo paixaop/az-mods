@@ -29,7 +29,7 @@ ARM_FLAGS := -O2 -fPIC -fvisibility=hidden -fno-omit-frame-pointer -fno-optimize
 ARM_LINK := -shared -static-libgcc -Wl,--no-undefined -Wl,--hash-style=gnu \
             -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,--version-script=exports.map -Wl,--strip-all
 
-.PHONY: all unit
+.PHONY: all unit unit-first-run unit-provider-expiry
 all: $(OUT)/$(MOD_ID).so
 
 $(OUT):
@@ -41,5 +41,17 @@ $(OUT)/$(MOD_ID).so: $(SOURCES) $(HEADERS) $(CMCP_SOURCES) $(CMCP)/src/server.c 
 $(OUT)/test_https: tests/test_https.c tests/sdk_tools.inc provider/provider.c provider/client-wire.c $(SOURCES) $(HEADERS) $(CMCP_SOURCES) $(CMCP)/src/server.c $(LIBRARIES) | $(OUT)
 	$(HOST_CC) $(FLAGS) -O1 -g $(TEST_FLAGS) -o $@ tests/test_https.c provider/provider.c provider/client-wire.c $(SOURCES) $(CMCP_SOURCES) $(LIBRARIES) -lm -pthread $(TEST_CURL_FLAGS)
 
-unit: $(OUT)/test_https
-	$(OUT)/test_https "$(FIXTURE)"
+unit-first-run: FIRST_RUN = 1
+unit-provider-expiry: PROVIDER_EXPIRY = 1
+unit unit-first-run unit-provider-expiry: $(OUT)/test_https
+	@set -eu; umask 077; \
+	    test -n "$(FIXTURE)" || { echo 'Set FIXTURE to the loopback test certificate, key and config directory' >&2; exit 2; }; \
+	    run=$$(mktemp -d "$(abspath $(OUT))/https.XXXXXX"); \
+	    trap 'rm -rf "$$run"' EXIT; \
+	    unset MCP_TEST_FIRST_RUN MCP_TEST_PROVIDER_EXPIRY; \
+	    if [ "$(FIRST_RUN)" = 1 ]; then \
+	        mkdir "$$run/first-run"; export MCP_TEST_FIRST_RUN="$$run/first-run"; \
+	    fi; \
+	    if [ "$(PROVIDER_EXPIRY)" = 1 ]; then export MCP_TEST_PROVIDER_EXPIRY=1; fi; \
+	    cp "$(FIXTURE)/server.json" "$(FIXTURE)/server.crt" "$(FIXTURE)/server.key" "$$run/"; \
+	    MCP_TEST_PROVIDERS=1 MCP_TEST_ROTATION=1 "$(OUT)/test_https" "$$run"

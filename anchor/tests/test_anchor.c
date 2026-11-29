@@ -300,20 +300,20 @@ int main(void)
     CHECK(p.action == 1);
     CHECK(same_time(p.action_wall_ms, 7000, 1000));
 
-    /* Countdown -> exact PLAY NOW -> missed. Never cue before the deadline; retain the
-     * cue briefly after it so the next status callback can paint it. */
-    A.pos_ms = 7900;
-    an_plan_target(&A, &B, &loop, 16000, "CHORUS END", &destination, 6900, &p);
-    CHECK(p.state == AN_ST_SINGLE && !p.play_now && p.bars_action > 0);
-    A.pos_ms = 8000;
-    an_plan_target(&A, &B, &loop, 16000, "CHORUS END", &destination, 7000, &p);
-    CHECK(p.state == AN_ST_SINGLE && p.play_now && p.accent == 4);
-    A.pos_ms = 8100;
-    an_plan_target(&A, &B, &loop, 16000, "CHORUS END", &destination, 7100, &p);
-    CHECK(p.state == AN_ST_SINGLE && p.play_now);
-    A.pos_ms = 8200;
-    an_plan_target(&A, &B, &loop, 16000, "CHORUS END", &destination, 7200, &p);
-    CHECK(p.state == AN_ST_MISSED && !p.play_now);
+    /* The single and paused-loop starts share a 150 ms window. Use 1 ms
+     * steps at both boundaries so small early or late cues are detected. */
+    const struct { int offset; int play_now; int missed; } play_window[] = {
+        { -1, 0, 0 }, { 0, 1, 0 }, { 149, 1, 0 }, { 150, 1, 0 }, { 151, 0, 1 },
+    };
+    for (unsigned i = 0; i < sizeof play_window / sizeof play_window[0]; ++i) {
+        const int offset = play_window[i].offset;
+        A.pos_ms = 8000 + offset;
+        an_plan_target(&A, &B, &loop, 16000, "CHORUS END", &destination, 7000 + offset, &p);
+        CHECK(p.state == (play_window[i].missed ? AN_ST_MISSED : AN_ST_SINGLE));
+        CHECK(p.play_now == play_window[i].play_now);
+        if (offset < 0) CHECK(p.bars_action > 0);
+        if (!offset) CHECK(p.accent == 4);
+    }
     A = deck(1000, 1);
     an_plan_target(&A, &B, &loop, 16000, "CHORUS END", &destination, UINT64_C(5000000000), &p);
     CHECK(same_time(p.action_wall_ms, UINT64_C(5000007000), 1000));
@@ -327,19 +327,15 @@ int main(void)
     CHECK(p.state == AN_ST_START);
     CHECK(p.loops == 1);
 
-    /* A paused loop must not jump to its next start slot before showing PLAY NOW. */
-    A.pos_ms = 7900;
-    an_plan_target(&A, &B, &loop, 16000, "CHORUS END", &destination, 6900, &p);
-    CHECK(p.state == AN_ST_START && !p.play_now && p.bars_action > 0);
-    A.pos_ms = 8000;
-    an_plan_target(&A, &B, &loop, 16000, "CHORUS END", &destination, 7000, &p);
-    CHECK(p.state == AN_ST_START && p.play_now);
-    A.pos_ms = 8100;
-    an_plan_target(&A, &B, &loop, 16000, "CHORUS END", &destination, 7100, &p);
-    CHECK(p.state == AN_ST_START && p.play_now);
-    A.pos_ms = 8200;
-    an_plan_target(&A, &B, &loop, 16000, "CHORUS END", &destination, 7200, &p);
-    CHECK(p.state == AN_ST_MISSED && !p.play_now);
+    /* A paused loop must show the cue before rolling to the next start slot. */
+    for (unsigned i = 0; i < sizeof play_window / sizeof play_window[0]; ++i) {
+        const int offset = play_window[i].offset;
+        A.pos_ms = 8000 + offset;
+        an_plan_target(&A, &B, &loop, 16000, "CHORUS END", &destination, 7000 + offset, &p);
+        CHECK(p.state == (play_window[i].missed ? AN_ST_MISSED : AN_ST_START));
+        CHECK(p.play_now == play_window[i].play_now);
+        if (offset < 0) CHECK(p.bars_action > 0);
+    }
     A = deck(1000, 1);
 
     /* B looping at 1 s: the aligned pass ends at 15 s, so its window opens at 7 s. */

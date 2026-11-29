@@ -2,6 +2,7 @@
 #include "deck-mcp.h"
 #include "http.h"
 #include "tls.h"
+#include "azmod-timestamps.h"
 #if !defined(MCP_TEST_SHARED) || defined(MCP_TEST_PROVIDER_CLIENT)
 #include "provider/az-mcp-provider.h"
 #endif
@@ -942,6 +943,20 @@ static void test_analysis_receipts(void)
 }
 
 #ifndef MCP_TEST_SHARED
+/* Contract value, independent of the server's receipt duration constant. */
+static const uint64_t receipt_retention_ns = UINT64_C(60000000000);
+
+static void test_receipt_deadline(void)
+{
+    const uint64_t completed = UINT64_C(93200123456);
+    const uint64_t expected = completed + receipt_retention_ns;
+    uint64_t deadline = mcp_receipt_deadline(completed);
+    int order = compare_timestamps(deadline, expected, AZ_MCP_NS, AZ_MCP_NS, 1);
+    assert(order != AZ_TIME_INVALID && order == AZ_TIME_EQUAL);
+    assert(!mcp_receipt_expired(expected - 1, deadline));
+    assert(mcp_receipt_expired(expected, deadline));
+}
+
 static void reap_receipts(uint64_t now)
 {
     struct mcp_runtime *runtime = token_screen->user;
@@ -954,7 +969,7 @@ static void reap_receipts(uint64_t now)
 
 static void expire_receipts(void)
 {
-    reap_receipts(mcp_receipt_deadline(az_mcp_clock()) + AZ_MCP_NS);
+    reap_receipts(az_mcp_clock() + receipt_retention_ns);
 }
 
 static unsigned reported_generation(const char *key)
@@ -1910,6 +1925,7 @@ int main(int argc, char **argv)
     test_settings_analysis_panel(mod);
     test_analysis_receipts();
 #ifndef MCP_TEST_SHARED
+    test_receipt_deadline();
     test_command_receipts(mod);
     test_panel_receipts();
     test_setting_receipts(mod);
@@ -1917,8 +1933,12 @@ int main(int argc, char **argv)
     test_live_arm_expiry(mod);
 #endif
 #if !defined(MCP_TEST_SHARED) || defined(MCP_TEST_PROVIDER_CLIENT)
-    if (getenv("MCP_TEST_PROVIDERS"))
+    if (getenv("MCP_TEST_PROVIDERS")) {
         test_providers();
+        puts("Provider discovery, calls and lifecycle passed");
+        if (getenv("MCP_TEST_PROVIDER_EXPIRY"))
+            puts("Provider receipt expiration passed");
+    }
 #endif
     test_playlist_edit();
     test_live_analysis();
@@ -1945,6 +1965,8 @@ int main(int argc, char **argv)
     mod->stop();
     assert(!pthread_join(library_worker, NULL));
     assert(!pthread_join(worker, NULL) && releases == 2);
+    if (restart_auth != auth)
+        puts("Token rotation and restart passed");
 
     fixture = "/nonexistent/deck-mcp";
     atomic_store(&serving, 0);
@@ -1959,6 +1981,7 @@ int main(int argc, char **argv)
         setup_recovery(argv[1]);
 #endif
         first_run(mod, empty_directory);
+        puts("First-run pairing and restart passed");
     }
     curl_global_cleanup();
     puts("HTTPS MCP integration passed");

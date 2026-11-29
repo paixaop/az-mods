@@ -13,10 +13,10 @@ static const char *arg(char **argv, const char *option)
     return NULL;
 }
 
-static void write_audio(const char *path)
+static void write_audio(const char *path, const char *contents)
 {
     FILE *file = fopen(path, "w");
-    assert(file && fputs("audio fixture", file) >= 0 && fclose(file) == 0);
+    assert(file && fputs(contents, file) >= 0 && fclose(file) == 0);
 }
 
 int main(int argc, char **argv)
@@ -27,10 +27,12 @@ int main(int argc, char **argv)
         assert(access(arg(argv, "-i"), R_OK) == 0);
         if (strstr(arg(argv, "-i"), "/remux-fail/"))
             return 1;
-        write_audio(argv[argc - 1]);
+        write_audio(argv[argc - 1], "remuxed audio fixture");
         return 0;
     }
     if (arg(argv, "--search")) {
+        const char *limit = arg(argv, "--max-results");
+        assert(limit && !strcmp(limit, "24"));
         if (!strcmp(arg(argv, "--search"), "fail"))
             return 9;
         if (!strcmp(arg(argv, "--search"), "block")) {
@@ -68,6 +70,6 @@ int main(int argc, char **argv)
         return 1;
     char path[PATH_MAX];
     assert(snprintf(path, sizeof(path), "%s/source.m4a", arg(argv, "-P")) < (int)sizeof(path));
-    write_audio(path);
+    write_audio(path, "downloaded audio fixture");
     return 0;
 }

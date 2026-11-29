@@ -1,17 +1,18 @@
-# Testing Anchor 0.7.0
+# Testing Anchor
 
 ## Host and package checks
 
-Run from the Anchor folder with the AZ-MODS 1.2.8 SDK at `../../az-mods-sdk`.
+Run from the Anchor directory with the fork SDK at `../../az-mods-sdk`.
 
 ```sh
 make unit ui-test
 make unit CC=clang UNIT_SAN_FLAGS='-fsanitize=address,undefined -fno-sanitize-recover=all'
-make test SAN=plain,asan,tsan
+make test
 ../../az-mods-sdk/tools/azmod-pack build .
 ../../az-mods-sdk/tools/azmod-pack package .
-../../az-mods-sdk/tools/azmod-pack validate dist/anchor-0.7.0.azmod
 ```
+
+The packager validates the ARM64 library and writes `dist/anchor-<version>.azmod`.
 
 The unit suite drives Anchor's registered deck-status callback through INITIAL, CHANGE
 and RESYNC. It verifies same-track reloads, eject, stale receipts, coherent phrase and
@@ -29,8 +30,16 @@ layout changes and sidebar toggling with empty decks. The core's SDK drawing tes
 checks the two-deck surface mask independently of deck events.
 
 The SDK harness soaks the mod with randomized deck states, settings pages and
-reloads. Its plain Linux pass also checks callbacks for heap allocation and I/O.
-`make previews` renders the production drawing calls with a host monospace font.
+reloads in plain, ASan/UBSan and TSan passes. Its plain Linux pass also checks
+callbacks for heap allocation and I/O.
+
+## Render previews
+
+`make previews` requires Pillow and a local monospace font. It renders the production
+drawing calls into PNG, SVG and JSON files under `output/implemented-previews/`. The
+host font differs from the deck's native font. After `make ui-test`, run
+`out/render_ui file.json play ribbon` to capture one draw list. Try other states
+such as `now`, `exit` and `selector` with the `card` or `sidebar` layout.
 
 ## Physical deck
 
@@ -39,7 +48,7 @@ Use a core build with deck-status events and the two-deck surface mask.
 1. Open Anchor with empty decks. Switch among Ribbon, Card and Sidebar and confirm
    the saved layout survives a reload. Open and close Sidebar while both decks are
    paused. Switch to four-deck, browse and source views, then back to two-deck.
-2. Load two analysed tracks. Start A and select phrase, Hot Cue and grid targets.
+2. Load two analyzed tracks. Start A and select phrase, Hot Cue and grid targets.
    Edit a live Hot Cue while the picker is open and confirm the list updates.
    Confirm an empty live cue bank clears its chips.
 3. Pick B's phrase start, Hot Cue at zero and **Set here**. Beat-jump and resize

@@ -2,6 +2,7 @@
 /* Exercise the shipped callbacks against the public service contract. */
 #include <assert.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include "../beatport-remember.c"
@@ -12,6 +13,8 @@ static az_beatport_login_options configured;
 static int configure_calls, configure_result, status_result, forget_calls, forget_result;
 static int screen_result, screen_registrations, cfg_writes, redraw_count;
 static int cfg_auto = 1, cfg_remember = 1, cfg_delay = 45, cfg_attempts = 1;
+static bool cfg_missing, expect_configure_before_write;
+static int configure_calls_at_tap;
 static const az_screen_v1 *screen;
 static char last_log[256], drawn[1024];
 static az_beatport_login_v1 service;
@@ -58,6 +61,7 @@ static const az_beatport_login_v1 *get_service(uint32_t abi)
 static int get_cfg(const char *id, const char *key, int def)
 {
     assert(!strcmp(id, MOD_ID));
+    if (cfg_missing) return def;
     if (!strcmp(key, "auto-login")) return cfg_auto;
     if (!strcmp(key, "remember")) return cfg_remember;
     if (!strcmp(key, "delay-sec")) return cfg_delay;
@@ -67,6 +71,11 @@ static int get_cfg(const char *id, const char *key, int def)
 static void set_cfg(const char *id, const char *key, int value)
 {
     assert(!strcmp(id, MOD_ID));
+    if (expect_configure_before_write) {
+        assert(configure_calls == configure_calls_at_tap + 1 && !configure_result);
+        if (!strcmp(key, "auto-login")) assert(configured.auto_login == value);
+        if (!strcmp(key, "remember")) assert(configured.remember == value);
+    }
     if (!strcmp(key, "auto-login")) cfg_auto = value;
     else if (!strcmp(key, "remember")) cfg_remember = value;
     else if (!strcmp(key, "delay-sec")) cfg_delay = value;
@@ -120,6 +129,34 @@ static void step_status(const az_mod_v1 *mod)
     for (int i = 0; i < 8; i++) mod->tick();
 }
 
+static void toggle_options(void)
+{
+    configure_result = -1;
+    configure_calls_at_tap = configure_calls;
+    expect_configure_before_write = true;
+    tap(g_auto_row); paint();
+    assert(configure_calls == configure_calls_at_tap + 1 && cfg_writes == 0);
+    assert(cfg_auto == 1 && cfg_remember == 1 && configured.auto_login && configured.remember);
+    assert(strstr(drawn, "Could not change login settings"));
+    configure_result = 0;
+
+    /* Walk every adjacent pair of switch states, restoring both initial values. */
+    const struct { bool auto_row; int auto_login; int remember; } cases[] = {
+        {true, 0, 1}, {false, 0, 0}, {true, 1, 0}, {false, 1, 1},
+        {false, 1, 0}, {true, 0, 0}, {false, 0, 1}, {true, 1, 1},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        configure_calls_at_tap = configure_calls;
+        tap(cases[i].auto_row ? g_auto_row : g_rem_row);
+        paint();
+        assert(configure_calls == configure_calls_at_tap + 1 && cfg_writes == (int)i + 1);
+        assert(cfg_auto == cases[i].auto_login && configured.auto_login == cases[i].auto_login);
+        assert(cfg_remember == cases[i].remember && configured.remember == cases[i].remember);
+        assert(!strstr(drawn, "Could not change"));
+    }
+    expect_configure_before_write = false;
+}
+
 int main(void)
 {
     service = (az_beatport_login_v1){ .abi=AZ_BEATPORT_LOGIN_ABI, .size=sizeof(service),
@@ -163,11 +200,15 @@ int main(void)
     screen_result = 0;
 
     core.register_row = NULL;
-    cfg_delay = -3; cfg_attempts = 17;
+    cfg_missing = true;
     assert(mod->init(&core) == 0);
     assert(screen_registrations == 2 && screen == &PAGE);
     core.register_row = unexpected_register_row;
     assert(configured.auto_login && configured.remember);
+    assert(configured.delay_sec == 45 && configured.max_attempts == 1 && !cfg_writes);
+    cfg_missing = false;
+    cfg_delay = -3; cfg_attempts = 17;
+    assert(mod->init(&core) == 0);
     assert(configured.delay_sec == 0 && configured.max_attempts == 4);
     cfg_delay = 999; cfg_attempts = 0;
     assert(mod->init(&core) == 0);
@@ -187,16 +228,7 @@ int main(void)
     assert(strstr(drawn, "No saved login"));
     assert(g_forget_btn.w == 0);
 
-    configure_result = -1;
-    tap(g_auto_row); paint();
-    assert(cfg_auto == 1 && cfg_writes == 0 && configured.auto_login == 1);
-    assert(strstr(drawn, "Could not change login settings"));
-    configure_result = 0;
-    tap(g_auto_row); paint();
-    assert(cfg_auto == 0 && cfg_writes == 1 && configured.auto_login == 0);
-    assert(!strstr(drawn, "Could not change"));
-    tap(g_rem_row);
-    assert(cfg_remember == 0 && cfg_writes == 2 && configured.remember == 0);
+    toggle_options();
 
     published.have_credentials = 1;
     strcpy(published.username, "dj@example.test");
