@@ -79,7 +79,7 @@ and the following body with the version and bearer headers.
 }
 ```
 
-See the [Streamable HTTP specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) for the request flow.
+See the [Streamable HTTP specification](https://modelcontextprotocol.io/specification/latest/basic/transports/streamable-http) for the request flow.
 
 ## Tools
 
