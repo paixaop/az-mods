@@ -139,7 +139,7 @@ int main(int argc, char **argv)
     az_draw d;
     screen->on_draw(&d, a, NULL);
     if (w < 900 || h < 420) {
-        int steps = argc > 4 && !strcmp(argv[4], "incoming") ? 6 : argc > 4 &&
+        int steps = argc > 4 && !strcmp(argv[4], "incoming") ? 7 : argc > 4 &&
                     (!strcmp(argv[4], "cue") || !strcmp(argv[4], "grid") || !strcmp(argv[4], "phrase")) ? 2 : 0;
         for (int i = 0; i < steps; i++) {
             az_event ev = {.kind = AZ_EV_KNOB, .dir = 1};

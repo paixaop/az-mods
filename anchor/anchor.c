@@ -37,8 +37,8 @@ static int shown_display_valid, strip_shown;
 static int sel_open, sel_page, sel_n, sel_per = 4;
 static int sel_deck = -1, sel_b, sel_kind, sel_pending;
 static an_cand_t sel_cand[MAX_CAND];
-static uint32_t latched_ms;
-static char latched_label[40];
+static an_cand_t a_target;
+static int a_pinned;
 
 static az_rect chip_r[4], arrow_l_r, arrow_r_r, close_r;
 static az_rect kind_r[3], target_controls[2];
@@ -79,12 +79,18 @@ static void close_selector(void)
     sel_open = layout_ok = controls_ok = 0;
 }
 
+static void clear_a_target(void)
+{
+    a_target = (an_cand_t){ 0 };
+    a_pinned = 0;
+}
+
 static void invalidate_deck(int d)
 {
     memset(&b_targets[d], 0, sizeof b_targets[d]);
     if (d != cur_a && d != cur_b) return;
     cur_a = cur_b = -1;
-    latched_ms = 0;
+    clear_a_target();
     close_selector();
     shown_display_valid = 0;
 }
@@ -168,10 +174,24 @@ static int prepare_incoming_target(const an_deck_status_t *incoming, const an_an
     return cues_pending;
 }
 
-static int outgoing_rule(const an_deck_status_t *outgoing, uint32_t pos_ms, an_target_opts_t *use)
+static int retry_enabled(const an_deck_t *b, const an_loop_t *loop)
 {
-    if (latched_ms && (uint64_t)latched_ms <= (uint64_t)pos_ms + 150) latched_ms = 0;
-    if (!latched_ms && use->rule == AN_RULE_PHRASE && !outgoing->analysis.nphrases) {
+    return settings_get(SET_RETRY) && a_target.phrase_cat && (!b->playing || loop->valid);
+}
+
+static void update_a_target(uint32_t pos_ms, const an_deck_t *b, const an_loop_t *loop)
+{
+    /* Until a retry or a manual pick, follow automatic selection as the map
+     * changes. Near the boundary keep the original type through the deadline. */
+    if (a_target.ms <= (uint64_t)pos_ms + 150) {
+        if (retry_enabled(b, loop)) return;
+    } else if (a_pinned) return;
+    clear_a_target();
+}
+
+static int outgoing_rule(const an_deck_status_t *outgoing, an_target_opts_t *use)
+{
+    if (!a_target.ms && use->rule == AN_RULE_PHRASE && !outgoing->analysis.nphrases) {
         if (outgoing->phrases_pending) {
             notice(AN_ST_NO_ANALYSIS, AN_NOTICE_READING, 0, "Waiting for the outgoing phrase map");
             return 0;
@@ -193,19 +213,17 @@ static void outgoing_cue_notice(int availability, int rule)
         notice(AN_ST_NO_ANALYSIS, AN_NOTICE_CUES_UNAVAILABLE, 2, "Choose a phrase or grid target");
 }
 
-static int outgoing_target(const an_deck_status_t *outgoing, uint32_t pos_ms, const an_target_opts_t *opts, const an_target_opts_t *use, an_cand_t *target)
+static int outgoing_target(const an_deck_status_t *outgoing, uint32_t pos_ms, const an_target_opts_t *opts, const an_target_opts_t *use)
 {
-    if (latched_ms) {
-        *target = (an_cand_t){ .ms = latched_ms };
-        snprintf(target->label, sizeof target->label, "%s", latched_label);
-    } else if (use->rule == AN_RULE_HOTCUE && outgoing->hot_cues != AZ_AVAIL_READY) {
+    if (a_target.ms) return 1;
+    if (use->rule == AN_RULE_HOTCUE && outgoing->hot_cues != AZ_AVAIL_READY) {
         outgoing_cue_notice(outgoing->hot_cues, opts->rule);
         return 0;
     } else if (use->rule >= AN_RULE_GRID16 && !outgoing->analysis.nbeats) {
         notice(AN_ST_NO_ANALYSIS, outgoing->grid_pending ? AN_NOTICE_READING : AN_NOTICE_ANALYSIS_A,
                2, "Waiting for the outgoing beat grid");
         return 0;
-    } else if (an_auto_target(&outgoing->analysis, pos_ms, use, target) != 0) {
+    } else if (an_auto_target(&outgoing->analysis, pos_ms, use, &a_target) != 0) {
         notice(AN_ST_NONE, AN_NOTICE_NONE, 0, "Choose an outgoing target ahead of the playhead");
         return 0;
     }
@@ -239,12 +257,23 @@ static int incoming_loop_ready(const an_deck_status_t *incoming)
 
 static void check_tempo_match(double outgoing, double incoming)
 {
-    if (fabs(outgoing - incoming) > .15 &&
-        (plan.state == AN_ST_SINGLE || plan.state == AN_ST_START ||
-         plan.state == AN_ST_WAIT || plan.state == AN_ST_OPEN)) {
+    if (fabs(outgoing - incoming) > .15 && an_has_window(plan.state)) {
         plan.tempo_mismatch = 1;
         plan.accent = 2;
     }
+}
+
+static void plan_transition(const an_deck_t *a, const an_deck_t *b, uint64_t now)
+{
+    const an_loop_t *loop = &decks[cur_b].loop;
+    const an_cand_t *drop = &b_targets[cur_b].target;
+    if (retry_enabled(b, loop)) {
+        if (an_plan_phrase(&decks[cur_a].analysis, &cur_opts, a, b, loop, &a_target, drop, now, &plan))
+            a_pinned = 1;
+    } else {
+        an_plan_target(a, b, loop, a_target.ms, a_target.label, drop, now, &plan);
+    }
+    check_tempo_match(a->bpm, b->bpm);
 }
 
 static void compute_plan(uint64_t now, int a, int b, const an_target_opts_t *opts)
@@ -259,17 +288,15 @@ static void compute_plan(uint64_t now, int a, int b, const an_target_opts_t *opt
 
     int cues_pending = prepare_incoming_target(incoming, ba, b, B.pos_ms);
 
+    update_a_target(A.pos_ms, &B, &incoming->loop);
     an_target_opts_t use = *opts;
-    if (!outgoing_rule(outgoing, A.pos_ms, &use)) return;
-
-    an_cand_t target;
-    if (!outgoing_target(outgoing, A.pos_ms, opts, &use, &target)) return;
+    if (!outgoing_rule(outgoing, &use)) return;
+    if (!outgoing_target(outgoing, A.pos_ms, opts, &use)) return;
 
     if (!incoming_drop_ready(incoming, b, cues_pending)) return;
     if (!incoming_loop_ready(incoming)) return;
 
-    an_plan_target(&A, &B, &incoming->loop, target.ms, target.label, &b_targets[b].target, now, &plan);
-    check_tempo_match(A.bpm, B.bpm);
+    plan_transition(&A, &B, now);
 }
 
 /* ------------------------------------------------------------------------------------------
@@ -341,8 +368,8 @@ static void draw_chip(az_draw *d, az_rect r, const char *label, int selected)
 
 static int candidate_selected(uint32_t ms)
 {
-    if (sel_deck < 0 || (sel_b ? !b_targets[sel_deck].valid : !latched_ms)) return 0;
-    uint32_t selected = sel_b ? b_targets[sel_deck].target.ms : latched_ms;
+    if (sel_deck < 0 || (sel_b ? !b_targets[sel_deck].valid : !a_pinned)) return 0;
+    uint32_t selected = sel_b ? b_targets[sel_deck].target.ms : a_target.ms;
     int order = compare_timestamps(ms, selected, 1000, decks[sel_deck].sample_rate, 1);
     if (order == AZ_TIME_INVALID) return 0;
     return order == AZ_TIME_EQUAL;
@@ -655,6 +682,16 @@ static void set_b_here(void)
     set_b_target(&target);
 }
 
+static void apply_a_target(const an_cand_t *target)
+{
+    a_target = *target;
+    a_pinned = 1;
+    if (cur_b >= 0) decks[cur_b].loop.released = 0;
+    close_selector();
+    shown_display_valid = 0;
+    update_guide(mono_ms());
+}
+
 static void latch_candidate(int idx)
 {
     if (!sel_open || idx < 0 || idx >= sel_n) return;
@@ -663,12 +700,7 @@ static void latch_candidate(int idx)
         return;
     }
     if (cur_a < 0 || sel_deck != cur_a) return;
-    latched_ms = sel_cand[idx].ms;
-    snprintf(latched_label, sizeof latched_label, "%s", sel_cand[idx].label);
-    decks[cur_b].loop.released = 0;
-    close_selector();
-    shown_display_valid = 0;
-    update_guide(mono_ms());
+    apply_a_target(&sel_cand[idx]);
 }
 
 static int selector_back(void)
@@ -809,7 +841,7 @@ static int update_options(void)
     if (incoming != cur_deck_setting || memcmp(&opts, &cur_opts, sizeof opts) != 0) {
         cur_opts = opts;
         cur_deck_setting = incoming;
-        latched_ms = 0;
+        clear_a_target();
         close_selector();
         for (int d = 0; d < AN_DECKS; d++) decks[d].loop.released = 0;
     }
@@ -898,7 +930,7 @@ static void update_guide(uint64_t now)
 
     int a, b;
     choose_decks(incoming, &a, &b);
-    if (a != cur_a) latched_ms = 0;
+    if (a != cur_a) clear_a_target();
     if (a != cur_a || b != cur_b) close_selector();
     cur_a = a;
     cur_b = b;

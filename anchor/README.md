@@ -80,8 +80,13 @@ playback selection change. Two unrelated tracks already playing require an expli
 Countdowns use bars and beats: `4.4`, `4.3`, `4.2`, `4.1`, then `3.4`.
 The final bar reads `1.4` through `1.1`, followed by NOW. Beat ticks round up so the cue never
 arrives early. `PLAY NOW` becomes eligible at the calculated launch moment and remains for
-150 ms. A missed paused-loop launch can offer another valid start. When all start windows
-have passed, the guide asks for a later target.
+150 ms. A missed paused-loop launch can offer another valid start for the same target.
+
+Turn on **Retry on miss** in **Outgoing target** to get a new countdown if you miss
+the last PLAY or loop EXIT window. For example, if you miss a **CHORUS END**, Anchor
+looks for the next chorus ending you can still reach. It skips other phrase types and
+keeps B's target fixed. If no match works, the guide shows **PICK A LATER TARGET**.
+You can always choose a different A target yourself.
 
 Cyan numbers indicate **bars.beats**; the entire counter turns amber in the **final bar**.
 The bar numeral retains each layout's size; the `.beat` suffix uses a smaller font.
@@ -111,12 +116,17 @@ are stacked vertically, four per page.
 | Default phrase | Any, Intro, Build, Break, Chorus, Outro, Verse, Bridge |
 | Phrase point | Ending or Start |
 | Join matching phrases | Join contiguous phrases of the same category into one section |
+| Retry on miss | Off by default. Retry the same phrase type and boundary on A after a missed PLAY or EXIT. |
 | Use any hot cue | Use the next cue of any slot |
 | Default hot cue | HC1–HC8 when Any hot cue is off |
 | Incoming deck | Auto, Deck 1 or Deck 2 |
 
 The default A target is the end of the current phrase, consolidating contiguous sections
 of the same category. Hot cues are used when no phrase map is available.
+Retry uses the actual phrase selected, even when **Default phrase** is **Any** or you
+pick a different type. It follows **Join matching phrases** and leaves cues, grid
+targets and unclassified phrases alone.
+
 B initially selects the next chorus start, with a phrase/cue fallback, and holds that point
 for the current track load. Each layout has separate A/B target buttons. Open **B TARGET**
 to select **PHRASE** starts, **HOT CUE**, or **SET HERE**. B's picker spans the whole track,
