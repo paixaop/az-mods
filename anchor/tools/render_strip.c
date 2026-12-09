@@ -166,7 +166,8 @@ static void scene(const char *name)
             snprintf(sel_cand[i].label, sizeof sel_cand[i].label, "%s", labels[i]);
             sel_cand[i].ms = when[i];
         }
-        latched_ms = when[0];
+        a_target = sel_cand[0];
+        a_pinned = 1;
         if (!strcmp(name, "b-selector")) {
             sel_b = 1; sel_kind = 0; sel_deck = cur_b;
             static const char *starts[] = {"BUILD START", "CHORUS START", "BREAK START", "VERSE START",
@@ -239,7 +240,7 @@ static void verify(az_draw *d)
     ncalls = 0; paint(d, bounds_area, NULL);
     uint32_t expected = sel_cand[per].ms;
     tap(chip_r[0]);
-    assert(!sel_open && same_source_ms(latched_ms, expected));
+    assert(!sel_open && a_pinned && same_source_ms(a_target.ms, expected));
     scene("selector"); paint(d, bounds_area, NULL);
     tap(close_r); assert(!sel_open);
     scene("selector"); paint(d, bounds_area, NULL);

@@ -19,6 +19,9 @@ and RESYNC. It verifies same-track reloads, eject, stale receipts, coherent phra
 grid revisions, borrowed-array lifetime, live cue edits and zero-time cues. Prepared
 loops, paused resizing and EXIT update the plan from the working loop fields. The
 planner suite checks PLAY grace and the exact start of the final EXIT pass.
+Retry tests cover automatic and picked phrases, joined sections, missed PLAY and
+EXIT windows, loop phase, and keeping B fixed. They check that an unusable match
+is skipped and that a cue with a phrase label never triggers a retry.
 It also covers short loops requiring more than 64 passes, pitched playback,
 the approach from before loop-in, and grid targets on tracks that begin mid-bar.
 Lifecycle checks retain established A/B roles when the outgoing deck enters a
@@ -63,3 +66,9 @@ Use a core build with deck-status events and the two-deck surface mask.
 6. Unmatch the tempos, then match them. Confirm the guide suppresses the action
    while the warning is shown. Try cue audition and reverse playback and confirm
    the forward countdown waits for usable playback.
+7. Enable **Retry on miss** in Phrase mode. Pick the first of two chorus endings
+   with a different phrase between them. Miss PLAY and verify that the countdown
+   moves to the second chorus ending and B stays fixed. Repeat with B looping
+   through the final EXIT pass. Miss the last usable chorus and check for
+   **PICK A LATER TARGET**. Turn retry off and confirm the first miss prompts you
+   to choose a target.

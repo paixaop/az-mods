@@ -57,6 +57,7 @@ typedef struct {
 typedef struct {
     uint32_t ms;
     char     label[40];
+    int      phrase_cat; /* Outgoing phrase type. Zero for cues, grids and unknown types. */
 } an_cand_t;
 
 enum {
@@ -177,5 +178,12 @@ double an_grid_bpm_at(const an_analysis_t *a, uint32_t pos_ms);
 void an_plan_target(const an_deck_t *a, const an_deck_t *b, const an_loop_t *loop, uint32_t target_ms,
                     const char *target_label, const an_cand_t *b_target,
                     uint64_t now_ms, an_plan_t *out);
+
+int an_has_window(int state);
+/* Follow a selected phrase through the last PLAY/EXIT window. Return 1 only
+ * when a later matching boundary replaces the target. */
+int an_plan_phrase(const an_analysis_t *map, const an_target_opts_t *opts,
+                   const an_deck_t *a, const an_deck_t *b, const an_loop_t *loop,
+                   an_cand_t *target, const an_cand_t *b_target, uint64_t now_ms, an_plan_t *out);
 
 #endif

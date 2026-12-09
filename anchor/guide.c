@@ -57,7 +57,7 @@ static int candidate_lower_bound(const an_cand_t *out, int n, uint32_t ms)
 }
 
 static void add_cand(an_cand_t *out, int *n, int max, uint32_t ms, uint32_t sample_rate,
-                     const char *label)
+                     const char *label, int phrase_cat)
 {
     if (*n >= max) return;
     int at = candidate_lower_bound(out, *n, ms);
@@ -65,6 +65,7 @@ static void add_cand(an_cand_t *out, int *n, int max, uint32_t ms, uint32_t samp
         (at > 0 && same_target(out[at - 1].ms, ms, sample_rate))) return;
     memmove(&out[at + 1], &out[at], (size_t)(*n - at) * sizeof *out);
     out[at].ms = ms;
+    out[at].phrase_cat = phrase_cat;
     copy_str(out[at].label, sizeof out[at].label, label);
     (*n)++;
 }
@@ -150,6 +151,7 @@ static int target_group(const an_group_t *g, int i, int start_point, an_cand_t *
 {
     memset(out, 0, sizeof *out);
     out->ms = start_point ? g[i].start_ms : g[i].end_ms;
+    out->phrase_cat = g[i].category;
     label_group(out->label, sizeof out->label, &g[i], start_point);
     return 0;
 }
@@ -253,7 +255,7 @@ static int phrase_candidates(const an_analysis_t *a, uint32_t pos_ms, uint32_t s
         if ((int64_t)when <= (int64_t)pos_ms + 250) continue;
         char label[40];
         label_group(label, sizeof label, &g[i], start_point);
-        add_cand(out, n, max, when, sample_rate, label);
+        add_cand(out, n, max, when, sample_rate, label, g[i].category);
     }
     return ng;
 }
@@ -269,7 +271,7 @@ static void cue_candidates(const an_analysis_t *a, uint32_t pos_ms, uint32_t sam
         } else {
             snprintf(label, sizeof label, "%s", c->label[0] ? c->label : "CUE");
         }
-        add_cand(out, n, max, c->time_ms, sample_rate, label);
+        add_cand(out, n, max, c->time_ms, sample_rate, label, AN_CAT_OTHER);
     }
 }
 
@@ -281,7 +283,7 @@ static void grid_candidates(const an_analysis_t *a, uint32_t pos_ms, uint32_t sa
     for (int i = 0; i < got && *n < max; i++) {
         char label[24];
         snprintf(label, sizeof label, "%d-BAR", bars);
-        add_cand(out, n, max, when[i], sample_rate, label);
+        add_cand(out, n, max, when[i], sample_rate, label, AN_CAT_OTHER);
     }
 }
 
@@ -619,15 +621,54 @@ static void select_action(const plan_timing_t *t, const an_deck_t *b, const an_l
     else paused_unlooped(t, b, drop, out);
 }
 
+static void plan_boundary(const an_deck_t *a, const an_deck_t *b, const an_loop_t *loop,
+                          uint32_t target_ms, const char *target_label, const an_cand_t *b_target,
+                          uint64_t now_ms, an_plan_t *out)
+{
+    if (!incoming_target_ready(b, loop, b_target, out)) return;
+    plan_timing_t timing = plan_timing(a, b, loop, target_ms, *b_target, now_ms);
+    describe_plan(&timing, target_ms, target_label, out);
+    select_action(&timing, b, loop, *b_target, out);
+}
+
 void an_plan_target(const an_deck_t *a, const an_deck_t *b, const an_loop_t *loop, uint32_t target_ms,
                     const char *target_label, const an_cand_t *b_target, uint64_t now_ms, an_plan_t *out)
 {
     initialize_plan(b, loop, b_target, out);
-    if (!loaded_plan(a, b, out) || !outgoing_target_ready(a, target_ms, out) ||
-        !incoming_target_ready(b, loop, b_target, out)) return;
-    plan_timing_t timing = plan_timing(a, b, loop, target_ms, *b_target, now_ms);
-    describe_plan(&timing, target_ms, target_label, out);
-    select_action(&timing, b, loop, *b_target, out);
+    if (!loaded_plan(a, b, out) || !outgoing_target_ready(a, target_ms, out)) return;
+    plan_boundary(a, b, loop, target_ms, target_label, b_target, now_ms, out);
+}
+
+int an_has_window(int state)
+{
+    return state == AN_ST_SINGLE || state == AN_ST_START || state == AN_ST_WAIT || state == AN_ST_OPEN;
+}
+
+int an_plan_phrase(const an_analysis_t *map, const an_target_opts_t *opts,
+                   const an_deck_t *a, const an_deck_t *b, const an_loop_t *loop,
+                   an_cand_t *target, const an_cand_t *b_target, uint64_t now_ms, an_plan_t *out)
+{
+    /* The 150 ms lookahead for picking a new target must not cut short
+     * PLAY NOW or the final EXIT pass on a boundary we already chose. */
+    initialize_plan(b, loop, b_target, out);
+    if (!loaded_plan(a, b, out)) return 0;
+    plan_boundary(a, b, loop, target->ms, target->label, b_target, now_ms, out);
+    if (out->state != AN_ST_MISSED) return 0;
+
+    an_group_t groups[AN_MAX_PHRASES];
+    int n = an_phrase_groups(map, opts->consolidate, groups, AN_MAX_PHRASES);
+    for (int i = 0; i < n; ++i) {
+        if (groups[i].category != target->phrase_cat) continue;
+        uint32_t when = opts->phrase_point == AN_POINT_START ? groups[i].start_ms : groups[i].end_ms;
+        if (when <= target->ms || when <= a->pos_ms) continue;
+        an_plan_t trial;
+        an_plan_target(a, b, loop, when, target->label, b_target, now_ms, &trial);
+        if (!an_has_window(trial.state)) continue;
+        target->ms = when;
+        *out = trial;
+        return 1;
+    }
+    return 0;
 }
 
 static int b_hot_candidates(const an_analysis_t *b, an_cand_t *out, int max)
@@ -636,7 +677,7 @@ static int b_hot_candidates(const an_analysis_t *b, an_cand_t *out, int max)
     for (int i = 0; i < b->ncues && n < max; i++) {
         const an_cue_t *c = &b->cues[i];
         if (!c->slot) continue;
-        out[n].ms = c->time_ms;
+        out[n] = (an_cand_t){ .ms = c->time_ms };
         snprintf(out[n++].label, sizeof out[0].label, "HC%u %.28s", c->slot, c->label);
     }
     return n;
@@ -647,7 +688,7 @@ static int b_phrase_candidates(const an_analysis_t *b, an_cand_t *out, int max)
     int n = 0;
     for (int i = 0; i < b->nphrases && n < max; i++) {
         const an_phrase_t *phrase = &b->phrases[i];
-        out[n].ms = phrase->start_ms;
+        out[n] = (an_cand_t){ .ms = phrase->start_ms };
         snprintf(out[n++].label, sizeof out[0].label, "%.30s START", an_category_name(phrase->category));
     }
     return n;

@@ -336,7 +336,7 @@ static void missing_data_and_fallbacks(void)
     open_selector();
     assert(sel_open && sel_n >= 4 && sel_deck == 0);
     latch_candidate(0);
-    assert(!sel_open && latched_ms && plan.valid);
+    assert(!sel_open && a_pinned && plan.valid);
 
     /* Incoming target acquisition reports missing and pending analyses distinctly. */
     loaded(&b, 1, 102, AZ_PLAYBACK_PAUSED, 16);
@@ -369,6 +369,122 @@ static void missing_data_and_fallbacks(void)
     fit_text(text, sizeof text, NULL, 12, 100);
     assert(!text[0]);
     assert(accent_rgb(2) == 0xffb340 && accent_rgb(3) == 0xff453a);
+}
+
+static void move_head(fixture_t *f, double seconds)
+{
+    head(f, seconds);
+    publish(f, AZ_STATUS_CHANGE, AZ_STATUS_TOPIC(AZ_STATUS_POSITION));
+}
+
+static void retry_play(void)
+{
+    fixture_t a = { 0 }, b = { 0 };
+    loaded(&a, 0, 300, AZ_PLAYBACK_PLAYING, 16.15);
+    loaded(&b, 1, 301, AZ_PLAYBACK_PAUSED, 16);
+    publish(&a, AZ_STATUS_INITIAL, watch.topics);
+    publish(&b, AZ_STATUS_INITIAL, watch.topics);
+    assert(!settings_get(SET_RETRY) && plan.play_now);
+    move_head(&a, 16.151);
+    assert(plan.state == AN_ST_MISSED);
+    settings_set(SET_RETRY, 1);
+    assert(plan.state == AN_ST_SINGLE && !strcmp(plan.target, "BUILD END"));
+    expect_ms(plan.target_ms, 96000, a.rate);
+    expect_ms(plan.action_wall_ms, fixture_ms + 63849, 1000);
+    expect_ms(plan.b_target_ms, 32000, b.rate);
+    move_head(&a, 34);
+    expect_ms(plan.target_ms, 96000, a.rate);
+    move_head(&a, 80.15);
+    assert(plan.play_now);
+    move_head(&a, 80.151);
+    assert(plan.state == AN_ST_MISSED); /* Only a chorus remains. */
+    move_head(&a, 97);
+    assert(plan.state == AN_ST_MISSED);
+    open_selector();
+    assert(sel_n == 1);
+    latch_candidate(0);
+    expect_ms(plan.target_ms, 128000, a.rate);
+
+    /* With B cued right on its target, A's boundary is the PLAY deadline. */
+    loaded(&a, 0, 302, AZ_PLAYBACK_PLAYING, 1);
+    publish(&a, AZ_STATUS_CHANGE, watch.topics);
+    move_head(&b, 32);
+    move_head(&a, 31.95);
+    expect_ms(plan.target_ms, 32000, a.rate);
+    move_head(&a, 32.15);
+    assert(plan.play_now);
+    move_head(&a, 32.151);
+    expect_ms(plan.target_ms, 96000, a.rate);
+    settings_set(SET_RETRY, 0);
+}
+
+static void retry_picked_phrase(void)
+{
+    fixture_t a = { 0 }, b = { 0 };
+    loaded(&a, 0, 310, AZ_PLAYBACK_PLAYING, 1);
+    loaded(&b, 1, 311, AZ_PLAYBACK_PAUSED, 16);
+    a.memory.valid |= AZ_CUE_COMMENT;
+    snprintf(a.memory.comment, sizeof a.memory.comment, "CHORUS START");
+    publish(&a, AZ_STATUS_INITIAL, watch.topics);
+    publish(&b, AZ_STATUS_INITIAL, watch.topics);
+    settings_set(SET_POINT, AN_POINT_START);
+    settings_set(SET_PHRASE, AN_CAT_BUILD);
+    settings_set(SET_RETRY, 1);
+    open_selector();
+    latch_candidate(0); /* A memory cue with the same label as the phrase. */
+    expect_ms(plan.target_ms, 10000, a.rate);
+    assert(plan.state == AN_ST_MISSED);
+    open_selector();
+    latch_candidate(1);
+    expect_ms(plan.target_ms, 32000, a.rate);
+    move_head(&a, 17);
+    assert(plan.state == AN_ST_SINGLE && !strcmp(plan.target, "CHORUS START"));
+    expect_ms(plan.target_ms, 96000, a.rate);
+    expect_ms(plan.b_target_ms, 32000, b.rate);
+    settings_set(SET_RULE, AN_RULE_GRID16);
+    assert(plan.state == AN_ST_MISSED && !strcmp(plan.target, "16-BAR"));
+    settings_set(SET_RULE, AN_RULE_HOTCUE);
+    move_head(&a, 65);
+    assert(plan.state == AN_ST_MISSED && !strcmp(plan.target, "HC3"));
+    settings_set(SET_RETRY, 0);
+    settings_set(SET_RULE, AN_RULE_PHRASE);
+    settings_set(SET_POINT, AN_POINT_END);
+    settings_set(SET_PHRASE, 0);
+}
+
+static void retry_loop(void)
+{
+    fixture_t a = { 0 }, b = { 0 };
+    loaded(&a, 0, 320, AZ_PLAYBACK_PLAYING, 4.2);
+    loaded(&b, 1, 321, AZ_PLAYBACK_PAUSED, 16);
+    loop_bounds(&b, 1, 16, 20);
+    publish(&a, AZ_STATUS_INITIAL, watch.topics);
+    publish(&b, AZ_STATUS_INITIAL, watch.topics);
+    settings_set(SET_RETRY, 1);
+    assert(plan.state == AN_ST_START && plan.loops == 3);
+    expect_ms(plan.target_ms, 32000, a.rate);
+    move_head(&a, 16.151);
+    assert(plan.state == AN_ST_START && plan.loops == 16);
+    expect_ms(plan.target_ms, 96000, a.rate);
+
+    loaded(&a, 0, 322, AZ_PLAYBACK_PLAYING, 15);
+    publish(&a, AZ_STATUS_CHANGE, watch.topics);
+    playback(&b, AZ_PLAYBACK_PLAYING);
+    publish(&b, AZ_STATUS_CHANGE, AZ_STATUS_TOPIC(AZ_STATUS_TRANSPORT));
+    assert(plan.state == AN_ST_OFF); /* Phase error is not a missed EXIT. */
+    expect_ms(plan.target_ms, 32000, a.rate);
+    move_head(&a, 16);
+    assert(plan.state == AN_ST_OPEN && plan.window_open);
+    move_head(&a, 20.01); /* B wrapped to IN instead of leaving the loop. */
+    assert(plan.state == AN_ST_WAIT && plan.looping);
+    expect_ms(plan.target_ms, 96000, a.rate);
+    expect_ms(plan.b_target_ms, 32000, b.rate);
+    loop_bounds(&b, 0, 0, 0);
+    publish(&b, AZ_STATUS_CHANGE, AZ_STATUS_TOPIC(AZ_STATUS_LOOP));
+    move_head(&a, 85);
+    assert(plan.state == AN_ST_RELEASED);
+    expect_ms(plan.target_ms, 96000, a.rate);
+    settings_set(SET_RETRY, 0);
 }
 
 static void stable_playing_roles(void)
@@ -460,8 +576,8 @@ int main(void)
     head(&b, 16);
     loop_bounds(&b, 1, 16, 20);
     playback(&b, AZ_PLAYBACK_PLAYING);
-    latched_ms = 33000;
-    snprintf(latched_label, sizeof latched_label, "PICKED TARGET");
+    a_target = (an_cand_t){ .ms = 33000, .label = "PICKED TARGET" };
+    a_pinned = 1;
     publish(&b, AZ_STATUS_CHANGE, AZ_STATUS_TOPIC(AZ_STATUS_TRANSPORT) | AZ_STATUS_TOPIC(AZ_STATUS_LOOP) | AZ_STATUS_TOPIC(AZ_STATUS_POSITION));
     assert(plan.state == AN_ST_WAIT && plan.looping);
     expect_ms(plan.out_wall_ms, fixture_ms + 20000, 1000);
@@ -541,6 +657,9 @@ int main(void)
     assert(!decks[1].loaded && !b_targets[1].valid && !strip_shown);
 
     missing_data_and_fallbacks();
+    retry_play();
+    retry_picked_phrase();
+    retry_loop();
     stable_playing_roles();
 
     puts("Deck events passed: load epochs, prepared loops, EXIT timing, borrowed maps, cue edits and resync");

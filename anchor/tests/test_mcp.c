@@ -84,6 +84,19 @@ int main(void)
     cmcp_json_free(call("set_target", "{\"role\":\"incoming\",\"kind\":\"hotCues\","
                                      "\"loadEpoch\":\"17\",\"positionMs\":24000}", AZ_OK));
     expect_guide_target(24000, b.rate, "HC3 Break");
+    settings_set(SET_RULE, AN_RULE_PHRASE);
+    settings_set(SET_PHRASE, AN_CAT_CHORUS);
+    result = call("set_settings", "{\"setting\":\"a-retry\",\"expected\":0,\"value\":1}", AZ_OK);
+    assert(cmcp_json_int(cmcp_json_object_get(result, "a-retry")) == 1);
+    cmcp_json_free(result);
+    cmcp_json_free(call("set_target", "{\"role\":\"outgoing\",\"loadEpoch\":\"16\","
+                                     "\"positionMs\":32000}", AZ_OK));
+    move_head(&a, 25);
+    result = call("read_guide", "{}", AZ_OK);
+    expect_ms(cmcp_json_int(cmcp_json_object_get(result, "outgoingTargetMs")), 96000, a.rate);
+    assert(!strcmp(cmcp_json_string(cmcp_json_object_get(result, "outgoingTarget")), "BUILD END"));
+    cmcp_json_free(result);
+    expect_guide_target(24000, b.rate, "HC3 Break");
     int original = settings_get(SET_SHOW);
     result = call("get_settings", "{}", AZ_OK);
     assert(cmcp_json_int(cmcp_json_object_get(result, "show")) == original);

@@ -19,6 +19,7 @@ enum {
     SET_PHRASE,
     SET_POINT,
     SET_CONSOL,
+    SET_RETRY,
     SET_HCANY,
     SET_HCSLOT,
     SET_DECK,

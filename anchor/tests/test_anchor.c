@@ -210,6 +210,46 @@ static int long_loop_countdowns(void)
     return 0;
 }
 
+static int retry_windows(void)
+{
+    const an_phrase_t phrases[] = {
+        { 0, 4000, AN_CAT_BUILD, 0 },
+        { 4000, 8000, AN_CAT_BREAK, 1 },
+        { 8000, 12000, AN_CAT_BUILD, 1 },
+        { 12000, 16000, AN_CAT_CHORUS, 1 },
+        { 16000, 20000, AN_CAT_BUILD, 1 },
+        { 20000, 24000, AN_CAT_BUILD, 1 },
+    };
+    an_analysis_t map = { .phrases = phrases, .nphrases = 6 };
+    an_target_opts_t opts = { .phrase_cat = -1, .consolidate = 1 };
+    an_cand_t first, target, drop = { .ms = 16000 };
+    an_deck_t a = deck(1000, 1), b = deck(0, 0);
+    an_plan_t p;
+    CHECK(an_auto_target(&map, a.pos_ms, &opts, &first) == 0);
+    /* Even the second build is too soon. The next two form one section. */
+    target = first;
+    CHECK(an_plan_phrase(&map, &opts, &a, &b, NULL, &target, &drop, 2000, &p));
+    CHECK(p.state == AN_ST_SINGLE && same_time(p.target_ms, 24000, TRACK_RATE));
+    CHECK(same_time(p.action_wall_ms, 9000, 1000));
+    opts.consolidate = 0;
+    target = first;
+    CHECK(an_plan_phrase(&map, &opts, &a, &b, NULL, &target, &drop, 2000, &p));
+    CHECK(same_time(target.ms, 20000, TRACK_RATE));
+    a.pos_ms = 4200;
+    CHECK(an_plan_phrase(&map, &opts, &a, &b, NULL, &target, &drop, 5200, &p));
+    CHECK(same_time(target.ms, 24000, TRACK_RATE));
+
+    /* Loop exits every 3 s. Only the build ending at 24 s can line up. */
+    an_loop_t loop = { .valid = 1, .in_ms = 0, .out_ms = 3000, .len_ms = 3000 };
+    b.playing = 1;
+    a.pos_ms = 2000;
+    target = first;
+    CHECK(an_plan_phrase(&map, &opts, &a, &b, &loop, &target, &drop, 2000, &p));
+    CHECK(p.state == AN_ST_WAIT && same_time(p.target_ms, 24000, TRACK_RATE));
+    CHECK(same_time(p.out_wall_ms, 11000, 1000));
+    return 0;
+}
+
 int main(void)
 {
     int regressions = offset_grid_targets();
@@ -218,6 +258,7 @@ int main(void)
     CHECK(regressions == 0);
     CHECK(fallback_targets() == 0);
     CHECK(unavailable_and_phase_errors() == 0);
+    CHECK(retry_windows() == 0);
     an_beat_t beats[40];
     for (unsigned i = 0; i < 40; i++) beats[i] = (an_beat_t){ i * 500, 12000, i % 4 + 1 };
     const an_phrase_t phrases[] = {

@@ -40,6 +40,7 @@ static const set_desc DESC[SET_COUNT] = {
     { SET_PHRASE, 0, 8, SET_PHRASE_LABELS },
     { SET_POINT, 0, 2, SET_POINT_LABELS },
     { SET_CONSOL, 1, 0, NULL },
+    { SET_RETRY, 0, 0, NULL },
     { SET_HCANY, 1, 0, NULL },
     { SET_HCSLOT, 0, 8, SET_HOTCUE_LABELS },
     { SET_DECK, 0, 3, SET_DECK_LABELS },
@@ -52,6 +53,7 @@ static const char *const KEYS[SET_COUNT] = {
     "a-phrase",
     "a-point",
     "a-consolidate",
+    "a-retry",
     "a-hotcue-any",
     "a-hotcue-slot",
     "b-deck",
@@ -64,6 +66,7 @@ static const char *const ROW_LABELS[SET_COUNT] = {
     "Default phrase",
     "Phrase point",
     "Consolidate phrases",
+    "Retry on miss",
     "Any hot cue",
     "Default hot cue",
     "Incoming deck",
@@ -217,6 +220,7 @@ static void rebuild_focus(void)
         focus_keys[nfocus++] = SET_PHRASE;
         focus_keys[nfocus++] = SET_POINT;
         focus_keys[nfocus++] = SET_CONSOL;
+        focus_keys[nfocus++] = SET_RETRY;
     } else if (settings_get(SET_RULE) == 1) {
         focus_keys[nfocus++] = SET_HCANY;
         if (!settings_get(SET_HCANY)) focus_keys[nfocus++] = SET_HCSLOT;
@@ -375,7 +379,7 @@ static void draw_wide(az_draw *d, az_rect a)
     int y = body.y + heroh + 12;
     int colw = (body.w - gap) / 2;
     int panelh = body.h - heroh - 12 - 52;
-    int rowh = (panelh - 50) / 3;
+    int rowh = (panelh - 84) / 3;
     if (rowh > 64) rowh = 64;
     text(d, (az_rect){ body.x, y, colw, 26 }, "OUTGOING TARGET", 15, ink());
     text(d, (az_rect){ body.x + colw + gap, y, colw, 26 }, "INCOMING DECK", 15, ink());
@@ -385,7 +389,8 @@ static void draw_wide(az_draw *d, az_rect a)
         int fw = (colw - 12) / 2;
         stacked_field(d, (az_rect){ body.x, y + rowh + 4, fw, rowh + 24 }, SET_PHRASE);
         stacked_field(d, (az_rect){ body.x + fw + 12, y + rowh + 4, fw, rowh + 24 }, SET_POINT);
-        setting_row(d, (az_rect){ body.x, y + 2 * rowh + 32, colw, rowh }, SET_CONSOL, 15);
+        stacked_field(d, (az_rect){ body.x, y + 2 * rowh + 32, fw, rowh + 24 }, SET_CONSOL);
+        stacked_field(d, (az_rect){ body.x + fw + 12, y + 2 * rowh + 32, fw, rowh + 24 }, SET_RETRY);
     } else if (settings_get(SET_RULE) == 1) {
         setting_row(d, (az_rect){ body.x, y + rowh + 8, colw, rowh }, SET_HCANY, 16);
         if (!settings_get(SET_HCANY)) setting_row(d, (az_rect){ body.x, y + 2 * rowh + 16, colw, rowh }, SET_HCSLOT, 16);
@@ -396,7 +401,9 @@ static void draw_wide(az_draw *d, az_rect a)
     text(d, (az_rect){ x, y + rowh + 38, colw, 24 }, "LOOP / AUTOMATIC", 14, ink());
     text(d, (az_rect){ x, y + rowh + 64, colw, 22 }, "Anchor follows B's working loop, including while paused.", 12, dim());
     text(d, (az_rect){ body.x, body.y + body.h - 44, body.w, 44 },
-         "Saved automatically. Use physical PLAY / loop EXIT.", 13, dim());
+         settings_get(SET_RULE) == 0
+             ? "Retry on miss finds the next phrase of the same type if you miss PLAY or EXIT."
+             : "Saved automatically. Use physical PLAY / loop EXIT.", 13, dim());
 }
 static int tab_keys(int group[SET_COUNT])
 {

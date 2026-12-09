@@ -108,13 +108,7 @@ static void anchor_set_candidate(bool incoming, const an_cand_t *candidate)
         apply_b_target(candidate);
         return;
     }
-    latched_ms = candidate->ms;
-    snprintf(latched_label, sizeof latched_label, "%s", candidate->label);
-    if (cur_b >= 0)
-        decks[cur_b].loop.released = 0;
-    close_selector();
-    shown_display_valid = 0;
-    update_guide(mono_ms());
+    apply_a_target(candidate);
 }
 
 static const an_cand_t *find_candidate(const an_cand_t *list, int count, uint32_t position, uint32_t rate)
